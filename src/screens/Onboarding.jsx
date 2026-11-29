@@ -742,6 +742,7 @@ export function Onboarding({ open, onDone, start }) {
 
   useEffect(() => {
     if (open) { setStep(start?.step || 'welcome'); setData(seedFrom(start?.seed)); setLikes(new Set()); setSaveErr(false); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const goToStyle = () => {

@@ -297,7 +297,8 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
     // Chuyển tháng/năm cưới → ISO date (ngày 1 đầu tháng)
     const weddingDate = `${data.weddingY}-${String(data.weddingM).padStart(2, '0')}-${String(data.weddingD || 1).padStart(2, '0')}`;
 
-    try {
+    // Lỗi không bị nuốt: nổi lên Onboarding, giữ sheet và hiện "Chưa lưu được hồ sơ của bạn." + "Thử lại".
+    {
       // Tái dùng couple đang hiển thị (getMe luôn load couples[0]). Nếu tạo couple
       // mới mỗi lần onboarding, couple mới bị append vào cuối user.couples nhưng
       // reload app lại lấy couples[0] (couple cũ nhất) → lựa chọn onboarding (vd
@@ -348,9 +349,6 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
       applyProfile(cid, {
         wedding_date: weddingDate, budget: data.budget, guest_count: data.guests, city: data.city, style: styleTags,
       }, 'onboarding');
-    } catch (e) {
-      // Không nuốt lỗi: Onboarding giữ sheet, hiện "Chưa lưu được hồ sơ của bạn." + "Thử lại".
-      throw e;
     }
   };
 

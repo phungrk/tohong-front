@@ -102,8 +102,6 @@ function AuthedApp({ onShowSignIn }) {
         .then(() => clearGuestToken())
         .catch(() => {}) // claim thất bại không block app
         .finally(() => setClaiming(false));
-    } else {
-      setClaiming(false);
     }
   }, [isLoaded, user]);
 
