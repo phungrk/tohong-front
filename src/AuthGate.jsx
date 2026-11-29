@@ -80,6 +80,11 @@ function AuthedApp({ onShowSignIn }) {
 
   setTokenProvider(() => getToken());
 
+  // Còn th_guest_token chờ gộp: chưa dựng App (App sẽ gọi /api/me và có thể mở onboarding) cho tới khi gộp xong, thành công hay thất bại (T-255).
+  const [claiming, setClaiming] = useState(() => {
+    try { return !!localStorage.getItem('th_guest_token'); } catch { return false; }
+  });
+
   useEffect(() => {
     if (!isLoaded || !user) return;
 
@@ -95,11 +100,14 @@ function AuthedApp({ onShowSignIn }) {
     if (guestToken) {
       api.claimGuest(guestToken)
         .then(() => clearGuestToken())
-        .catch(() => {}); // claim thất bại không block app
+        .catch(() => {}) // claim thất bại không block app
+        .finally(() => setClaiming(false));
+    } else {
+      setClaiming(false);
     }
   }, [isLoaded, user]);
 
-  if (!isLoaded) return null;
+  if (!isLoaded || claiming) return null;
 
   return <App isGuest={false} onShowSignIn={onShowSignIn} />;
 }
