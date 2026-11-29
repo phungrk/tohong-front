@@ -7,9 +7,10 @@ import {
   useUser,
   useClerk,
 } from '@clerk/clerk-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import App from './App.jsx';
-import { setTokenProvider, resetTokenProvider, getGuestToken, clearGuestToken, api } from './api.js';
+import { setTokenProvider, clearGuestToken, peekGuestToken, api } from './api.js';
+import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
@@ -24,6 +25,7 @@ export function AuthGate() {
 
 function AuthRouter() {
   const [showSignIn, setShowSignIn] = useState(false);
+  const [guestOk] = useState(() => canMakeUuid());
 
   return (
     <>
@@ -31,9 +33,11 @@ function AuthRouter() {
         <AuthedApp onShowSignIn={() => setShowSignIn(true)} />
       </SignedIn>
       <SignedOut>
-        {/* Guest mode — App chạy bình thường với guest token */}
-        <GuestApp onShowSignIn={() => setShowSignIn(true)} />
-        {showSignIn && (
+        {/* Guest mode — App chạy bình thường với guest token.
+            Không sinh nổi UUID v4 (thiếu cả randomUUID lẫn getRandomValues): không vào chế độ khách, buộc đăng nhập. */}
+        {guestOk && <GuestApp onShowSignIn={() => setShowSignIn(true)} />}
+        {!guestOk && <SignInOverlay onClose={() => {}} />}
+        {guestOk && showSignIn && (
           <SignInOverlay onClose={() => setShowSignIn(false)} />
         )}
       </SignedOut>
@@ -80,6 +84,8 @@ function AuthedApp({ onShowSignIn }) {
 
   setTokenProvider(() => getToken());
 
+  const claimedFor = useRef(null);
+
   useEffect(() => {
     if (!isLoaded || !user) return;
 
@@ -88,10 +94,12 @@ function AuthedApp({ onShowSignIn }) {
       name: user.fullName,
     });
 
-    // Di trú dữ liệu guest → Clerk account nếu có guest token
-    const guestToken = (() => {
-      try { return localStorage.getItem('th_guest_token'); } catch { return null; }
-    })();
+    // Di trú dữ liệu guest → Clerk account: tối đa một claim mỗi lần đăng nhập, với đúng token khách
+    // đang dùng (đã lưu hợp lệ, hoặc token bộ nhớ); không bao giờ claim giá trị sai dạng.
+    // Lỗi thì im lặng, giữ token, không thử lại; chỉ xoá khi thành công.
+    if (claimedFor.current === user.id) return;
+    claimedFor.current = user.id;
+    const guestToken = peekGuestToken();
     if (guestToken) {
       api.claimGuest(guestToken)
         .then(() => clearGuestToken())

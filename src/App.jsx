@@ -21,7 +21,7 @@ import { ScreenGuests } from './screens/Guests.jsx';
 import { Onboarding } from './screens/Onboarding.jsx';
 import { VendorProvider } from './screens/VendorCtx.jsx';
 import { ConnectProvider } from './screens/ConnectCtx.jsx';
-import { SaveBanner } from './ui/SaveBanner.jsx';
+import { SaveBanner, StorageBlockedNotice } from './ui/SaveBanner.jsx';
 import { InstallHint } from './ui/InstallHint.jsx';
 import { useDocScroll } from './docScroll.js';
 import { useVVBottom } from './vvBottom.js';
@@ -391,6 +391,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
       <div className="app-frame">
       <ConnectProvider coupleId={coupleId} role={role} isGuest={isGuest} onShowSignIn={onShowSignIn}>
         <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
+          {isGuest && <StorageBlockedNotice onSignIn={onShowSignIn} />}
           {isGuest && <SaveBanner onSignIn={onShowSignIn} />}
           {/* bốn màn cùng mount (giữ state); màn không xem ẩn bằng display nên không chiếm chiều cao cuộn, không nhận chạm/focus */}
           <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>
