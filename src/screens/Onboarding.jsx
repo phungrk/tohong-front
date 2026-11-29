@@ -42,21 +42,22 @@ const PC_STYLES = {
   modern:      { vi:'Hiện đại tối giản', desc:'Clean, ít decor, tinh tế' },
   traditional: { vi:'Truyền thống',      desc:'Áo dài, nghi lễ, phong tục' },
 };
-const _U = (id, w=600, h=400) => `https://images.unsplash.com/photo-${id}?w=${w}&h=${h}&fit=crop&auto=format&q=78`;
+// Ảnh nằm trong public/onboarding/gu/ (tải bằng scripts/fetch-onboarding-photos.mjs). w/h là kích thước gốc:
+// ô ảnh giữ đúng tỷ lệ rộng-cao của ảnh gốc, không cắt.
 const PC_GRID = [
   // 2 ảnh mỗi gu, mỗi ảnh chỉ gắn 1 gu (3 điểm) để 6 gu có độ phủ bằng nhau. Thứ tự xen kẽ gu.
-  { id:'g1',  img:_U('1793345243441-603e9475e0ef'), label:'Cô dâu áo dài đỏ · cổng hoa',    tags:{ traditional:3 } },
-  { id:'g2',  img:_U('1625212573845-8a269d2e70a2'), label:'Studio tông Hàn, voan trùm',      tags:{ han:3 } },
-  { id:'g3',  img:_U('1739588633133-6911c2455445'), label:'Dưới đèn chùm pha lê',            tags:{ luxury:3 } },
-  { id:'g4',  img:_U('1767257718911-9cda5a29372d'), label:'Tường cổ rêu phong',              tags:{ rustic:3 } },
-  { id:'g5',  img:_U('1558599308-acc9feb34773'),    label:'Thuyền nhỏ trên hồ xanh',         tags:{ natural:3 } },
-  { id:'g6',  img:_U('1551198643-b2a9ed2e3236'),    label:'Kiến trúc bê tông, hồ nước',      tags:{ modern:3 } },
-  { id:'g7',  img:_U('1793345242950-3976d490b406'), label:'Áo dài đôi ngày rước dâu',        tags:{ traditional:3 } },
-  { id:'g8',  img:_U('1791276091377-58c2553d5b5f'), label:'Backdrop hoa pastel',             tags:{ han:3 } },
-  { id:'g9',  img:_U('1790845740942-1dcbf62514be'), label:'Váy xòe lộng lẫy, sân khấu lớn',  tags:{ luxury:3 } },
-  { id:'g10', img:_U('1634963515771-aac74aaf703c'), label:'Vách gỗ mộc',                     tags:{ rustic:3 } },
-  { id:'g11', img:_U('1532107240529-37e00566655d'), label:'Dưới tán cây xanh',               tags:{ natural:3 } },
-  { id:'g12', img:_U('1776929524861-53cd1ba376b2'), label:'Đồi cát, khoảng trống tối giản',  tags:{ modern:3 } },
+  { id:'g1',  img:'/onboarding/gu/g1.jpg',  w:1200, h:800, label:'Cô dâu áo dài đỏ · cổng hoa',     tags:{ traditional:3 } },
+  { id:'g2',  img:'/onboarding/gu/g2.jpg',  w:1200, h:800, label:'Studio tông Hàn, voan trùm',      tags:{ han:3 } },
+  { id:'g3',  img:'/onboarding/gu/g3.jpg',  w:1200, h:800, label:'Dưới đèn chùm pha lê',            tags:{ luxury:3 } },
+  { id:'g4',  img:'/onboarding/gu/g4.jpg',  w:1200, h:800, label:'Tường cổ rêu phong',              tags:{ rustic:3 } },
+  { id:'g5',  img:'/onboarding/gu/g5.jpg',  w:1200, h:800, label:'Thuyền nhỏ trên hồ xanh',         tags:{ natural:3 } },
+  { id:'g6',  img:'/onboarding/gu/g6.jpg',  w:1200, h:800, label:'Kiến trúc bê tông, hồ nước',      tags:{ modern:3 } },
+  { id:'g7',  img:'/onboarding/gu/g7.jpg',  w:1200, h:800, label:'Áo dài đôi ngày rước dâu',        tags:{ traditional:3 } },
+  { id:'g8',  img:'/onboarding/gu/g8.jpg',  w:1200, h:514, label:'Backdrop hoa pastel',             tags:{ han:3 } },
+  { id:'g9',  img:'/onboarding/gu/g9.jpg',  w:1200, h:800, label:'Váy xòe lộng lẫy, sân khấu lớn',  tags:{ luxury:3 } },
+  { id:'g10', img:'/onboarding/gu/g10.jpg', w:1200, h:799, label:'Vách gỗ mộc',                     tags:{ rustic:3 } },
+  { id:'g11', img:'/onboarding/gu/g11.jpg', w:1200, h:800, label:'Dưới tán cây xanh',               tags:{ natural:3 } },
+  { id:'g12', img:'/onboarding/gu/g12.jpg', w:1200, h:800, label:'Đồi cát, khoảng trống tối giản',  tags:{ modern:3 } },
 ];
 const PC_GRAD = {
   han:'linear-gradient(135deg,#F0C7C7,#F8E1DF)',
@@ -534,7 +535,7 @@ function OBStep2({ data, set, onBack, onNext }) {
 function PCPhoto({ item, selected, onClick }) {
   return (
     <button onClick={onClick} style={{
-      position:'relative', width:'100%', height:110, borderRadius:12,
+      position:'relative', width:'100%', aspectRatio:`${item.w} / ${item.h}`, borderRadius:12,
       border:selected?'2.5px solid var(--son-500)':'1px solid var(--line-200)',
       background:PC_GRAD[pcDominant(item.tags)], padding:0, cursor:'pointer',
       overflow:'hidden', boxShadow:selected?'0 2px 10px rgba(168,50,70,.28)':'none',
@@ -585,8 +586,14 @@ function OBStep3Grid({ likes, toggle, onBack, onNext, onSkip }) {
         <div style={{ fontFamily:'var(--font-body)', fontSize:14, color:'var(--ink-500)', marginBottom:12, lineHeight:1.45 }}>
           Không cần gọi tên phong cách — Tơ Hồng tự đọc được gu của hai bạn.
         </div>
-        <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:9 }}>
-          {PC_GRID.map(g => <PCPhoto key={g.id} item={g} selected={likes.has(g.id)} onClick={() => toggle(g.id)}/>)}
+        {/* 2 cột độc lập để mỗi ô giữ tỷ lệ ảnh gốc; ảnh chẵn/lẻ chia trái/phải nên thứ tự đọc theo hàng không đổi */}
+        <div style={{ display:'flex', gap:9, alignItems:'flex-start' }}>
+          {[0, 1].map(col => (
+            <div key={col} style={{ flex:1, minWidth:0, display:'flex', flexDirection:'column', gap:9 }}>
+              {PC_GRID.filter((_, i) => i % 2 === col).map(g =>
+                <PCPhoto key={g.id} item={g} selected={likes.has(g.id)} onClick={() => toggle(g.id)}/>)}
+            </div>
+          ))}
         </div>
       </div>
 
