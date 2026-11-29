@@ -44,15 +44,19 @@ const PC_STYLES = {
 };
 const _U = (id, w=600, h=400) => `https://images.unsplash.com/photo-${id}?w=${w}&h=${h}&fit=crop&auto=format&q=78`;
 const PC_GRID = [
-  { id:'g1', img:_U('1583939003579-730e3918a45a'), label:'Lễ gia tiên · áo dài đỏ',      tags:{ traditional:3, luxury:1 } },
-  { id:'g2', img:_U('1522673607200-164d1b6ce486'), label:'Backdrop pastel tông Hàn',       tags:{ han:3, modern:1 } },
-  { id:'g3', img:_U('1519741497674-611481863552'), label:'Tiệc ballroom đèn chùm',         tags:{ luxury:3 } },
-  { id:'g4', img:_U('1465495976277-4387d4b0e4a6'), label:'Đám cưới sân vườn ban ngày',     tags:{ natural:3, rustic:1 } },
-  { id:'g5', img:_U('1511285560929-80b456fea0bc'), label:'Phóng sự ánh sáng tự nhiên',     tags:{ natural:2, modern:1 } },
-  { id:'g6', img:_U('1530103862676-de8c9debad1d'), label:'Tiệc tối giản, ít hoa',          tags:{ modern:3 } },
-  { id:'g7', img:_U('1520853504280-249b72dc947c'), label:'Ngoại cảnh vintage, hoa cỏ',     tags:{ rustic:3, natural:1 } },
-  { id:'g8', img:_U('1606800052052-a08af7148866'), label:'Cổng hoa & tráp ăn hỏi',         tags:{ traditional:2, luxury:1 } },
-  { id:'g9', img:_U('1519225421980-715cb0215aed'), label:'Concept tạp chí, high-fashion',  tags:{ modern:2, luxury:2 } },
+  // 2 ảnh mỗi gu, mỗi ảnh chỉ gắn 1 gu (3 điểm) để 6 gu có độ phủ bằng nhau. Thứ tự xen kẽ gu.
+  { id:'g1',  img:_U('1793345243441-603e9475e0ef'), label:'Cô dâu áo dài đỏ · cổng hoa',    tags:{ traditional:3 } },
+  { id:'g2',  img:_U('1625212573845-8a269d2e70a2'), label:'Studio tông Hàn, voan trùm',      tags:{ han:3 } },
+  { id:'g3',  img:_U('1739588633133-6911c2455445'), label:'Dưới đèn chùm pha lê',            tags:{ luxury:3 } },
+  { id:'g4',  img:_U('1767257718911-9cda5a29372d'), label:'Tường cổ rêu phong',              tags:{ rustic:3 } },
+  { id:'g5',  img:_U('1558599308-acc9feb34773'),    label:'Thuyền nhỏ trên hồ xanh',         tags:{ natural:3 } },
+  { id:'g6',  img:_U('1551198643-b2a9ed2e3236'),    label:'Kiến trúc bê tông, hồ nước',      tags:{ modern:3 } },
+  { id:'g7',  img:_U('1793345242950-3976d490b406'), label:'Áo dài đôi ngày rước dâu',        tags:{ traditional:3 } },
+  { id:'g8',  img:_U('1791276091377-58c2553d5b5f'), label:'Backdrop hoa pastel',             tags:{ han:3 } },
+  { id:'g9',  img:_U('1790845740942-1dcbf62514be'), label:'Váy xòe lộng lẫy, sân khấu lớn',  tags:{ luxury:3 } },
+  { id:'g10', img:_U('1634963515771-aac74aaf703c'), label:'Vách gỗ mộc',                     tags:{ rustic:3 } },
+  { id:'g11', img:_U('1532107240529-37e00566655d'), label:'Dưới tán cây xanh',               tags:{ natural:3 } },
+  { id:'g12', img:_U('1776929524861-53cd1ba376b2'), label:'Đồi cát, khoảng trống tối giản',  tags:{ modern:3 } },
 ];
 const PC_GRAD = {
   han:'linear-gradient(135deg,#F0C7C7,#F8E1DF)',
