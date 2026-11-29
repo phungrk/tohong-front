@@ -53,7 +53,7 @@ const PC_GRID = [
   { id:'g5',  img:'/onboarding/gu/g5.jpg',  w:1200, h:800, label:'Thuyền nhỏ trên hồ xanh',         tags:{ natural:3 } },
   { id:'g6',  img:'/onboarding/gu/g6.jpg',  w:1200, h:800, label:'Kiến trúc bê tông, hồ nước',      tags:{ modern:3 } },
   { id:'g7',  img:'/onboarding/gu/g7.jpg',  w:1200, h:800, label:'Áo dài đôi ngày rước dâu',        tags:{ traditional:3 } },
-  { id:'g8',  img:'/onboarding/gu/g8.jpg',  w:1200, h:514, label:'Backdrop hoa pastel',             tags:{ han:3 } },
+  { id:'g8',  img:'/onboarding/gu/g8.jpg',  w:1200, h:800, label:'Hoa trắng pastel, mơ màng',       tags:{ han:3 } },
   { id:'g9',  img:'/onboarding/gu/g9.jpg',  w:1200, h:800, label:'Váy xòe lộng lẫy, sân khấu lớn',  tags:{ luxury:3 } },
   { id:'g10', img:'/onboarding/gu/g10.jpg', w:1200, h:799, label:'Vách gỗ mộc',                     tags:{ rustic:3 } },
   { id:'g11', img:'/onboarding/gu/g11.jpg', w:1200, h:800, label:'Dưới tán cây xanh',               tags:{ natural:3 } },
