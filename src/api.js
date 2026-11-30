@@ -5,24 +5,72 @@ const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8787';
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN || 'dev';
 
 // ── Guest token ──────────────────────────────────────────────────────────────
-// Tạo/đọc token ngẫu nhiên lưu localStorage, dùng khi chưa đăng nhập.
-// Backend chấp nhận token bắt đầu bằng "guest_" → userId = token.
+// Token khách hợp lệ = "guest_" + UUID v4 chữ thường (T-256). Backend từ chối mọi dạng khác (401).
+// localStorage dùng được: lưu ở th_guest_token (chỉ ghi khi chưa có token hợp lệ).
+// localStorage không dùng được: token ngẫu nhiên trong bộ nhớ cho phiên trang, mất khi tải lại.
+// Không bao giờ có token cố định/dùng chung.
+import { uuidV4 } from './uuid.js';
+
 const GUEST_TOKEN_KEY = 'th_guest_token';
+const GUEST_RE = /^guest_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const isValidGuestToken = (t) => typeof t === 'string' && GUEST_RE.test(t);
+
+let memToken = null;       // token trong bộ nhớ khi localStorage không dùng được
+let storageBlocked = false;
+const listeners = new Set();
+function setBlocked() {
+  if (storageBlocked) return;
+  storageBlocked = true;
+  listeners.forEach((f) => f());
+}
+
+// Trả token khách hợp lệ, hoặc null nếu không sinh nổi UUID v4 (khi đó không được gửi token khách).
 export function getGuestToken() {
+  if (memToken) return memToken;
+  let stored = null;
   try {
-    let t = localStorage.getItem(GUEST_TOKEN_KEY);
-    if (!t) {
-      t = 'guest_' + crypto.randomUUID();
-      localStorage.setItem(GUEST_TOKEN_KEY, t);
-    }
-    return t;
+    stored = localStorage.getItem(GUEST_TOKEN_KEY);
   } catch {
-    return 'guest_fallback';
+    setBlocked();
+  }
+  if (isValidGuestToken(stored)) return stored;
+  const id = uuidV4();
+  if (!id) return null;
+  const t = 'guest_' + id;
+  if (storageBlocked) { memToken = t; return t; }
+  try {
+    localStorage.setItem(GUEST_TOKEN_KEY, t);
+  } catch {
+    setBlocked();
+    memToken = t;
+  }
+  return t;
+}
+
+// Token khách đang dùng để claim sau đăng nhập; không sinh token mới. Null nếu không có token hợp lệ.
+export function peekGuestToken() {
+  if (memToken) return memToken;
+  try {
+    const s = localStorage.getItem(GUEST_TOKEN_KEY);
+    return isValidGuestToken(s) ? s : null;
+  } catch {
+    return null;
   }
 }
 
 export function clearGuestToken() {
+  memToken = null;
   try { localStorage.removeItem(GUEST_TOKEN_KEY); } catch { /* noop */ }
+}
+
+// Cho thông báo "trình duyệt chặn lưu trữ" (useSyncExternalStore).
+export function subscribeStorageBlocked(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+export function isStorageBlocked() {
+  getGuestToken(); // đảm bảo đã thăm dò localStorage
+  return storageBlocked;
 }
 
 // Mặc định: dùng guest token; khi Clerk đăng nhập, ghi đè bằng setTokenProvider

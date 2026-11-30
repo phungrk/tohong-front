@@ -3,6 +3,7 @@
 // All calls are fire-and-forget; nothing throws or blocks the UI.
 
 import { buildCommonProps } from './journey.js';
+import { looseId } from './uuid.js';
 
 const KEY     = import.meta.env.VITE_POSTHOG_KEY;
 const HOST    = import.meta.env.VITE_POSTHOG_HOST || 'https://us.i.posthog.com';
@@ -14,12 +15,12 @@ function getAnonId() {
   try {
     let id = localStorage.getItem(STORAGE_KEY);
     if (!id) {
-      id = crypto.randomUUID();
+      id = looseId();
       localStorage.setItem(STORAGE_KEY, id);
     }
     return id;
   } catch {
-    return crypto.randomUUID();
+    return looseId();
   }
 }
 
@@ -116,7 +117,7 @@ export function identify(userId, traits = {}) {
 
 // Log out — reset to a fresh anonymous ID.
 export function reset() {
-  _anonId = crypto.randomUUID();
+  _anonId = looseId();
   _distinctId = _anonId;
   try { localStorage.setItem(STORAGE_KEY, _anonId); } catch { /* ignore */ }
 }

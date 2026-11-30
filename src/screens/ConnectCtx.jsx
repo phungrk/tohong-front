@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { track } from '../analytics.js';
+import { looseId } from '../uuid.js';
 import { useHistoryLayer } from '../nav.js';
 import { ConnectContext, saveContact } from './connectContext.js';
 import { ConnectSheet } from './chat/ConnectSheet.jsx';
@@ -52,7 +53,7 @@ export function ConnectProvider({ coupleId, role, isGuest = false, onShowSignIn,
   }, []);
 
   const openConnect = useCallback((vendor, catId, source) => {
-    const t = { vendor, catId, source, clientRequestId: `cr-${crypto.randomUUID()}` };
+    const t = { vendor, catId, source, clientRequestId: `cr-${looseId()}` };
     track('vendor_connect_opened', connectProps(t));
     setTarget(t);
   }, []);
