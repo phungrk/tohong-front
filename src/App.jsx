@@ -132,6 +132,16 @@ function Drawer({ open, onClose, onNav, onNewChat, conversations, onOpenConversa
   );
 }
 
+/* th_user dùng được: JSON có brideName và groomName đều là chuỗi không rỗng sau trim (T-255). */
+function readLocalUser() {
+  try {
+    const u = JSON.parse(localStorage.getItem('th_user'));
+    const ok = (v) => typeof v === 'string' && v.trim() !== '';
+    return u && typeof u === 'object' && ok(u.brideName) && ok(u.groomName) ? u : null;
+  } catch { return null; }
+}
+const bumpKeys = (prev) => ({ ...prev, home: (prev.home || 0) + 1, budget: prev.budget + 1, guests: prev.guests + 1, timeline: prev.timeline + 1 });
+
 /* ── root app ────────────────────────────────────────────── */
 export default function App({ isGuest = false, onShowSignIn } = {}) {
   const { tab, catId: budgetOpenCatId } = useRoute();
@@ -139,8 +149,11 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiCtx, setAiCtx] = useState('home');
 
-  const hasLocalProfile = (() => { try { return !!localStorage.getItem('th_user'); } catch { return false; } })();
-  const [obOpen, setObOpen] = useState(!hasLocalProfile);
+  // Onboarding (T-255): không tự mở lúc chờ /api/me; chỉ mở khi server trả "chưa có couple" (hoặc /api/me lỗi mà máy chưa có hồ sơ).
+  const [obOpen, setObOpen] = useState(false);
+  const [obStart, setObStart] = useState({ step: 'welcome', seed: null });
+  const obExplicit = useRef(false);   // ?ob=1: mở chủ động, bất kể /api/me
+  const createdCid = useRef(null);    // couple do chính lần onboarding này tạo (thử lại không tạo thêm)
 
   // Cuộn cấp document (T-054): nhớ vị trí theo trang, khoá nền khi có lớp (Onboarding cũng là lớp), khối gợi ý ẩn/hiện theo hướng cuộn.
   const layerCount = useLayerCount();
@@ -219,6 +232,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('ob') === '1') {
+      obExplicit.current = true;
       setObOpen(true);
     }
   }, []);
@@ -238,11 +252,25 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           // session_resumed chờ summary tối đa 3 giây để mang đủ nhóm (hết hạn thì bắn với 'unknown').
           const synced = Promise.race([syncJourney(cid, 'initial'), new Promise((r) => setTimeout(r, 3000))]);
           synced.then(() => track('session_resumed', { couple_id: cid }));
+          if (!obExplicit.current) setObOpen(false);
           return loadConversations(cid);
         }
         setMeStatus('ok');
+        // Chưa có couple trên server: luôn có lối ra. Có hồ sơ dùng được thì vào thẳng màn gu.
+        if (!obExplicit.current) {
+          const u = readLocalUser();
+          setObStart(u ? { step: 'grid', seed: u } : { step: 'welcome', seed: null });
+          setObOpen(true);
+        }
       })
-      .catch(() => { setMeStatus('error'); });
+      .catch(() => {
+        setMeStatus('error');
+        // Lỗi: máy có hồ sơ thì để các tab hiện "Thử lại"; máy chưa có hồ sơ thì onboarding như cũ.
+        if (!obExplicit.current && !readLocalUser()) {
+          setObStart({ step: 'welcome', seed: null });
+          setObOpen(true);
+        }
+      });
   }, [syncJourney]);
 
   useEffect(() => {
@@ -252,7 +280,6 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
   const me = { status: meStatus, retry: loadMe };
 
   const handleObDone = async (data, styleProfile) => {
-    setObOpen(false);
     track('onboarding_completed', { journey: 'onboarding', duration_ms: endJourney('onboarding'), city: data.city });
 
     // Derive vùng miền từ thành phố tổ chức cưới
@@ -270,12 +297,30 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
     // Chuyển tháng/năm cưới → ISO date (ngày 1 đầu tháng)
     const weddingDate = `${data.weddingY}-${String(data.weddingM).padStart(2, '0')}-${String(data.weddingD || 1).padStart(2, '0')}`;
 
-    try {
+    // Lỗi không bị nuốt: nổi lên Onboarding, giữ sheet và hiện "Chưa lưu được hồ sơ của bạn." + "Thử lại".
+    {
       // Tái dùng couple đang hiển thị (getMe luôn load couples[0]). Nếu tạo couple
       // mới mỗi lần onboarding, couple mới bị append vào cuối user.couples nhưng
       // reload app lại lấy couples[0] (couple cũ nhất) → lựa chọn onboarding (vd
       // ngân sách 200tr) bị mồ côi, app hiển thị couple cũ. Chỉ tạo khi chưa có.
-      let cid = coupleId;
+      let cid = coupleId || createdCid.current;
+      if (!cid) {
+        // Không tạo couple "mù" (ADR-171 §2): hỏi lại /api/me. Lỗi thì ném ra để báo "Chưa lưu được".
+        const meNow = await api.getMe();
+        if (meNow.couples?.length) {
+          cid = meNow.couples[0].couple_id;
+          setRole(meNow.couples[0].role || null);
+          setCoupleId(cid);
+          setMeStatus('ok');
+          if (!obExplicit.current) {
+            // Đã có hồ sơ thật: không ghi đè, đóng onboarding, hiện hồ sơ có sẵn.
+            setObOpen(false);
+            setRefreshKeys(bumpKeys);
+            loadConversations(cid);
+            return;
+          }
+        }
+      }
       if (!cid) {
         const { couple } = await api.createCouple({
           bride_name: data.brideName,
@@ -284,6 +329,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           wedding_role: data.userRole,   // 'bride' | 'groom' — stored in member record
         });
         cid = couple.couple_id;
+        createdCid.current = cid;
         // Người vừa tạo couple là owner; getMe chỉ chạy lúc mount nên phải đặt role ngay
         setRole(couple.role || 'owner');
       }
@@ -296,12 +342,13 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
         budget: data.budget,  // đơn vị triệu
       });
       setCoupleId(cid);
+      setMeStatus('ok');
+      setObOpen(false);
+      setRefreshKeys(bumpKeys);
       loadConversations(cid);
       applyProfile(cid, {
         wedding_date: weddingDate, budget: data.budget, guest_count: data.guests, city: data.city, style: styleTags,
       }, 'onboarding');
-    } catch {
-      // API unavailable — local profile in localStorage đủ để vào app
     }
   };
 
@@ -378,7 +425,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
   const handleProfileEdited = useCallback(() => syncJourney(coupleId, 'profile_edit'), [syncJourney, coupleId]);
 
   const screens = [
-    <ScreenDashboard me={me} coupleId={coupleId} role={role} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     null, // chat is now the AI modal — not a screen
     <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
@@ -429,7 +476,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           onOpenConversation={openConversation}
         />
 
-        <Onboarding open={obOpen} onDone={handleObDone} />
+        <Onboarding open={obOpen} start={obStart} onDone={handleObDone} />
       </ConnectProvider>
       </div>
     </div>

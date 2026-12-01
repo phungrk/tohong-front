@@ -5,7 +5,7 @@
    Step 3a · Khám phá phong cách (grid)
    Step 3b · Kết quả */
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Icon } from '../ui/Icon.jsx';
 import { ThreadMark } from '../ui/atoms.jsx';
 
@@ -705,7 +705,26 @@ function OBStep3Result({ profile, data, onRestart, onFinish }) {
 /* ══════════════════════════════════════════
    MAIN OVERLAY
 ═══════════════════════════════════════════ */
-export function Onboarding({ open, onDone }) {
+/* Dữ liệu khởi tạo khi mở lại giữa chừng (T-255): chỉ nhận trường đúng kiểu, còn lại dùng mặc định. */
+function seedFrom(seed) {
+  const out = { ...OB_DEFAULTS };
+  if (!seed || typeof seed !== 'object') return out;
+  Object.keys(OB_DEFAULTS).forEach((k) => {
+    const v = seed[k];
+    if (typeof v !== typeof OB_DEFAULTS[k]) return;
+    if (typeof v === 'number' && !Number.isFinite(v)) return;
+    if (k === 'userRole' && v !== 'bride' && v !== 'groom') return;
+    out[k] = v;
+  });
+  return out;
+}
+
+export function Onboarding({ open, onDone, start }) {
+  // Lưu hồ sơ (T-255): onDone trả promise; lỗi thì giữ sheet, hiện dòng lỗi + "Thử lại".
+  const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState(false);
+  const savingRef = useRef(false);
+  const lastProfile = useRef(null);
   const [step, setStep] = useState('welcome');
   const [data, setData] = useState({ ...OB_DEFAULTS });
   const [likes, setLikes] = useState(new Set());
@@ -722,7 +741,8 @@ export function Onboarding({ open, onDone }) {
   }, [open]);
 
   useEffect(() => {
-    if (open) { setStep('welcome'); setData({ ...OB_DEFAULTS }); setLikes(new Set()); }
+    if (open) { setStep(start?.step || 'welcome'); setData(seedFrom(start?.seed)); setLikes(new Set()); setSaveErr(false); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const goToStyle = () => {
@@ -738,9 +758,13 @@ export function Onboarding({ open, onDone }) {
     return Object.keys(acc).map(k => ({ key:k, pct:Math.round((acc[k]/total)*100) })).sort((a,b)=>b.pct-a.pct);
   }, [likes]);
 
-  const finish = p => {
+  const finish = async p => {
+    if (savingRef.current) return; // bấm đôi: không thêm lời gọi nào
+    savingRef.current = true;
     try { localStorage.setItem('th_style', JSON.stringify(p)); } catch(_) {}
-    onDone(data, p);
+    lastProfile.current = p; setSaving(true); setSaveErr(false);
+    try { await onDone(data, p); } catch { setSaveErr(true); }
+    finally { savingRef.current = false; setSaving(false); }
   };
 
   return (
@@ -761,6 +785,13 @@ export function Onboarding({ open, onDone }) {
           {step!=='welcome' && <OBProgress step={step}/>}
         </div>
 
+        {saveErr && (
+          <div role="alert" style={{ flexShrink:0, padding:'8px 20px', display:'flex', alignItems:'center', gap:10, color:'var(--son-600)' }}>
+            <span>Chưa lưu được hồ sơ của bạn.</span>
+            <button type="button" onClick={() => finish(lastProfile.current || [])}>Thử lại</button>
+          </div>
+        )}
+        {saving && <div style={{ flexShrink:0, padding:'8px 20px' }}>Đang lưu…</div>}
         {step==='welcome' && <OBWelcome onStart={() => setStep(1)}/>}
         {step===1 && <OBStep1 data={data} set={set} onNext={() => setStep(2)}/>}
         {step===2 && <OBStep2 data={data} set={set} onBack={() => setStep(1)} onNext={goToStyle}/>}
