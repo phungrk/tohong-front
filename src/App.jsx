@@ -30,6 +30,7 @@ import {
   useRoute, useLayerCount, useHistoryLayer, buildHash, goTab, openCategory, closeSubpage,
   dropMissingCategory, afterLayersClosed,
 } from './nav.js';
+import { coupleLabel } from './coupleView.js';
 
 /* ── shared micro-components ─────────────────────────────── */
 function IconButton({ label, children, onClick }) {
@@ -82,7 +83,8 @@ function BottomTabBar({ active, onSelect }) {
 }
 
 /* ── slim drawer ─────────────────────────────────────────── */
-function Drawer({ open, onClose, onNav, onNewChat, conversations, onOpenConversation }) {
+function Drawer({ open, onClose, onNav, onNewChat, conversations, onOpenConversation, couple }) {
+  const label = coupleLabel(couple);
   return (
     <>
       <button className={`drawer-scrim ${open ? 'is-open' : ''}`} type="button" aria-label="Đóng menu" onClick={onClose} />
@@ -121,10 +123,10 @@ function Drawer({ open, onClose, onNav, onNewChat, conversations, onOpenConversa
           )}
         </div>
         <div className="drawer-profile">
-          <div className="avatar">M&amp;B</div>
+          <div className="avatar">{label.initials}</div>
           <div>
-            <strong>Minh Anh &amp; Quốc Bảo</strong>
-            <span>Cưới · 12·12·2026</span>
+            <strong>{label.names}</strong>
+            <span>{label.date}</span>
           </div>
         </div>
       </aside>
@@ -160,6 +162,9 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
   const { hintHidden, remember, startFresh } = useDocScroll(buildHash(tab, budgetOpenCatId), layerCount > 0 || obOpen);
 
   const [coupleId, setCoupleId] = useState(null);
+  // Hồ sơ cặp đôi cho menu trái và Kế hoạch: lấy từ summary của Trang chủ, đổi theo khi đổi ngày cưới (T-290). Chưa tải thì rỗng.
+  const [couple, setCouple] = useState({ bride: null, groom: null, date: null });
+  const handleCoupleLoaded = useCallback((c) => setCouple((prev) => ({ ...prev, ...c })), []);
   const [role, setRole] = useState(null); // vai trò trong couple (owner | member | viewer), từ /api/me
   const [conversations, setConversations] = useState([]);
   const [refreshKeys, setRefreshKeys] = useState({ budget: 0, guests: 0, timeline: 0 });
@@ -425,9 +430,9 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
   const handleProfileEdited = useCallback(() => syncJourney(coupleId, 'profile_edit'), [syncJourney, coupleId]);
 
   const screens = [
-    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     null, // chat is now the AI modal — not a screen
-    <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} weddingDate={couple.date} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
     <ScreenGuests key={`guests-${refreshKeys.guests}`} me={me} coupleId={coupleId} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
   ];
@@ -474,6 +479,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           onNewChat={startNewConversation}
           conversations={conversations}
           onOpenConversation={openConversation}
+          couple={couple}
         />
 
         <Onboarding open={obOpen} start={obStart} onDone={handleObDone} />

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Icon } from '../ui/Icon.jsx';
 import { fmtTr } from '../ui/priceText.js';
 import { useHistoryLayer } from '../nav.js';
@@ -9,6 +9,9 @@ import { api } from '../api.js';
 import { useShowAfter, SkelRegion, SkelHold, LoadError } from '../ui/Skel.jsx';
 import { track } from '../analytics.js';
 import { InviteSheet } from './InviteSheet.jsx';
+import { useVendorCtx, VENDOR_CATEGORIES } from './VendorCtx.jsx';
+import { whenSaved } from '../pendingWrites.js';
+import { daysUntilVN } from '../coupleView.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -18,7 +21,7 @@ const EMPTY = {
   budget: { total_tr: 0, spent_tr: 0, over: false },
   guests: { yes: 0, pending: 0, no: 0, total: 0, capacity: 0 },
   timeline: { done: 0, total: 0 },
-  vendors: { confirmed: 0, shortlisted: 0, empty: 0 },
+  vendors: { confirmed: 0, shortlisted: 0, empty: 0, total: 0, category_ids: null },
   upcoming: [],
 };
 
@@ -184,7 +187,14 @@ function DBSkeleton() {
   );
 }
 
-export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, onProfileChanged, navigate = () => {}, onMenuOpen, onOpenAI = () => {} }) {
+// Dòng phụ ô Ngân sách: cùng chữ với dòng trạng thái của tab Ngân sách (T = tổng phân bổ, M = mục tiêu).
+function budgetStatus(T, M) {
+  if (!(M > 0)) return 'Chưa đặt mục tiêu';
+  if (T === M) return 'Cân đối 👌';
+  return T > M ? `Vượt ${fmtTr(T - M)}tr` : `Còn ${fmtTr(M - T)}tr`;
+}
+
+export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, active = true, onCoupleLoaded, onProfileChanged, navigate = () => {}, onMenuOpen, onOpenAI = () => {} }) {
   const [data, setData] = useState(EMPTY);
   const [inviteOpen, setInviteOpen] = useState(false);
   useHistoryLayer(inviteOpen, () => setInviteOpen(false));
@@ -194,24 +204,30 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
   // Đang chờ = còn chờ /api/me, hoặc đã có coupleId mà summary chưa về (T-061).
   const waiting = !failed && me.status !== 'error' && (me.status === 'loading' || (!!coupleId && !loaded));
   const showSk = useShowAfter(waiting);
+  const hadData = useRef(null); // couple đã có số liệu: lần tải lại khi quay về Trang chủ giữ số cũ, không quay lại màn chờ
+  const vendorCtx = useVendorCtx();
 
   useEffect(() => {
-    if (!coupleId) return;
-    setLoaded(false);
-    setFailed(false);
+    if (!coupleId) return undefined;
+    const fresh = hadData.current !== coupleId;
+    if (!fresh && !active) return undefined; // đã có số liệu: chỉ tải lại khi quay về Trang chủ
+    let cancelled = false;
+    if (fresh) { setLoaded(false); setFailed(false); }
     const loadStart = Date.now();
-    // Load summary (profile + budget + timeline + guests)
-    api.getSummary(coupleId)
+    // Đợi lần ghi vừa xong (tối đa 2,5 giây) để số liệu phản ánh thay đổi ở tab khác, rồi tải summary (profile + budget + timeline + guests)
+    Promise.race([whenSaved(), new Promise((r) => setTimeout(r, 2500))])
+      .then(() => api.getSummary(coupleId))
       .then((s) => {
+        if (cancelled) return;
+        hadData.current = coupleId;
+        setFailed(false);
+        onCoupleLoaded?.({ bride: s.profile?.bride_name || null, groom: s.profile?.groom_name || null, date: s.profile?.wedding_date ? String(s.profile.wedding_date).split('T')[0] : null });
         setData((prev) => ({
           ...prev,
-          bride:    s.profile?.bride_name || prev.bride,
-          groom:    s.profile?.groom_name || prev.groom,
-          date:     fmtDate(s.profile?.wedding_date) || prev.date,
-          dateRaw:  s.profile?.wedding_date ? String(s.profile.wedding_date).split('T')[0] : prev.dateRaw,
-          daysLeft: s.days_left ?? prev.daysLeft,
-          totalDays: s.total_days ?? prev.totalDays,
-          doneDays:  s.done_days ?? prev.doneDays,
+          bride:    s.profile?.bride_name || EMPTY.bride,
+          groom:    s.profile?.groom_name || EMPTY.groom,
+          date:     fmtDate(s.profile?.wedding_date),
+          dateRaw:  s.profile?.wedding_date ? String(s.profile.wedding_date).split('T')[0] : null,
           budget:   s.budget   || prev.budget,
           guests:   s.guests   || prev.guests,
           timeline: s.timeline || prev.timeline,
@@ -226,34 +242,38 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
           budget_pct: s.budget?.total_tr > 0 ? Math.round((s.budget.spent_tr / s.budget.total_tr) * 100) : null,
         });
       })
-      .catch(() => { setFailed(true); })
-      .finally(() => setLoaded(true));
-  }, [coupleId, tries]);
+      .catch(() => { if (!cancelled && hadData.current !== coupleId) setFailed(true); })
+      .finally(() => { if (!cancelled) setLoaded(true); });
+    return () => { cancelled = true; };
+  }, [coupleId, tries, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDateSave = useCallback(async (iso) => {
     // Optimistic update
-    const [y, m, d] = iso.split('-').map(Number);
-    const wd = new Date(y, m - 1, d);
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const daysLeft = Math.max(0, Math.ceil((wd - today) / 86400000));
-    setData((prev) => ({
-      ...prev,
-      date: fmtDate(iso),
-      dateRaw: iso,
-      daysLeft,
-      doneDays: Math.max(0, (prev.totalDays || 365) - daysLeft),
-    }));
+    setData((prev) => ({ ...prev, date: fmtDate(iso), dateRaw: iso }));
     await api.updateProfile(coupleId, { couple: { wedding_date: iso } });
+    onCoupleLoaded?.({ date: iso }); // Kế hoạch và menu trái đổi theo ngày mới (giữ nguyên tên)
     onProfileChanged?.(); // cập nhật ngữ cảnh đo (nhóm tháng tới cưới) sau khi lưu thành công
-  }, [coupleId, onProfileChanged]);
+  }, [coupleId, onProfileChanged, onCoupleLoaded]);
 
   const bPct = data.budget.total_tr > 0
-    ? Math.round((data.budget.spent_tr / data.budget.total_tr) * 100)
+    ? Math.min(100, Math.round((data.budget.spent_tr / data.budget.total_tr) * 100))
     : 0;
+  const over = data.budget.total_tr > 0 && data.budget.spent_tr > data.budget.total_tr;
   const tlPct = data.timeline.total > 0
     ? Math.round((data.timeline.done / data.timeline.total) * 100)
     : 0;
-  const totalVendors = (data.vendors.confirmed || 0) + (data.vendors.shortlisted || 0) + (data.vendors.empty || 0);
+  // Nhà cung cấp: mẫu số = các hạng mục ngân sách; đã chốt / đang xem đọc cùng nguồn với tab Ngân sách (vendor lưu trên máy).
+  const catIds = data.vendors.category_ids || VENDOR_CATEGORIES.map((c) => c.id);
+  const totalVendors = data.vendors.total ?? catIds.length;
+  const savedV = vendorCtx?.saved || {};
+  const vConfirmed = catIds.filter((id) => savedV[id]?.confirmed).length;
+  const vShortlisted = catIds.filter((id) => !savedV[id]?.confirmed && (savedV[id]?.shortlisted?.length || 0) > 0).length;
+  const vEmpty = Math.max(0, totalVendors - vConfirmed - vShortlisted);
+  const vendorSub = totalVendors === 0 ? 'Chưa có hạng mục'
+    : totalVendors - vConfirmed > 0 ? `${totalVendors - vConfirmed} chưa chốt vendor` : 'Đã đủ vendor 👌';
+  // Đếm ngược theo lịch giờ Việt Nam từ ngày cưới của hồ sơ (không theo múi giờ thiết bị)
+  const daysLeft = data.dateRaw ? daysUntilVN(data.dateRaw) : null;
+  const countdown = { ...data, daysLeft, totalDays: daysLeft == null ? 0 : 365, doneDays: daysLeft == null ? 0 : Math.max(0, 365 - daysLeft) };
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--paper)' }}>
@@ -286,7 +306,7 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
       : waiting ? (showSk ? <DBSkeleton /> : <SkelHold style={{ flex: 1 }} />) : (
       /* scrollable content */
       <div style={{ flex: '1 0 auto', padding: '14px 16px 8px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <DBCountdown data={data} onDateSave={coupleId ? handleDateSave : null} />
+        <DBCountdown data={countdown} onDateSave={coupleId ? handleDateSave : null} />
 
         {/* summary grid */}
         <div>
@@ -294,9 +314,9 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <DBTile icon="wallet" color="var(--son-500)" label="Ngân sách"
               main={`${fmtTr(data.budget.total_tr)}tr`}
-              sub={data.budget.over ? `Vượt ${fmtTr(data.budget.spent_tr - data.budget.total_tr)}tr` : 'Cân đối 👌'}
+              sub={budgetStatus(data.budget.spent_tr, data.budget.total_tr)}
               onClick={() => navigate(3)}>
-              <DBMiniBar pct={bPct} color={data.budget.over ? 'var(--danger-500)' : 'var(--sage-500)'} />
+              <DBMiniBar pct={bPct} color={over ? 'var(--danger-500)' : 'var(--sage-500)'} />
             </DBTile>
             <DBTile icon="users" color="var(--son-400)" label="Khách mời"
               main={String(data.guests.total)}
@@ -316,12 +336,12 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
             </DBTile>
             <DBTile icon="store" color="var(--kim-500)" label="Nhà cung cấp"
               main={`${totalVendors} hạng mục`}
-              sub={data.vendors.empty > 0 ? `${data.vendors.empty} chưa có vendor` : 'Đã đủ vendor 👌'}
+              sub={vendorSub}
               onClick={() => navigate(3)}>
               <DBDots dots={[
-                { n: data.vendors.confirmed,  color: 'var(--sage-500)' },
-                { n: data.vendors.shortlisted, color: '#fbbf24'        },
-                { n: data.vendors.empty,      color: 'var(--ink-300)'  },
+                { n: vConfirmed,  color: 'var(--sage-500)' },
+                { n: vShortlisted, color: '#fbbf24'        },
+                { n: vEmpty,      color: 'var(--ink-300)'  },
               ]} />
             </DBTile>
           </div>
