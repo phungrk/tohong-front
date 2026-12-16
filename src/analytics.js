@@ -116,7 +116,9 @@ export function identify(userId, traits = {}) {
 }
 
 // Log out — reset to a fresh anonymous ID.
+// Cũng xoá ngữ cảnh couple/ngày cưới/ngân sách/số khách trong bộ nhớ để sự kiện của khách không mang dữ liệu tài khoản cũ.
 export function reset() {
+  _journeyCtx = {};
   _anonId = looseId();
   _distinctId = _anonId;
   try { localStorage.setItem(STORAGE_KEY, _anonId); } catch { /* ignore */ }
