@@ -260,7 +260,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
         setMeStatus('ok');
         // Chưa có couple trên server: luôn có lối ra. Có hồ sơ dùng được thì vào thẳng màn gu.
         if (!obExplicit.current) {
-          if (machineHadCouple()) startOnboardingFresh(); // T-286: server không còn couple, bỏ nháp cũ
+          if (!isGuest && machineHadCouple()) startOnboardingFresh(); // T-286: chỉ người đã đăng nhập; khách giữ quy tắc T-255
           const u = readLocalUser();
           setObStart(u ? { step: 'grid', seed: u } : { step: 'welcome', seed: null });
           setObOpen(true);
@@ -274,7 +274,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           setObOpen(true);
         }
       });
-  }, [syncJourney]);
+  }, [syncJourney, isGuest]);
 
   useEffect(() => {
     track('app_loaded');
