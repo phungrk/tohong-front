@@ -135,6 +135,7 @@ export function ChatTabWrapper({
             error={unlockError}
             pending={upgrade}
             viewer={role === 'viewer'}
+            coupleId={coupleId}
           />
         </div>
       )}
