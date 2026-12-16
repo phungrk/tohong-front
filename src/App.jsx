@@ -140,6 +140,7 @@ function readLocalUser() {
     return u && typeof u === 'object' && ok(u.brideName) && ok(u.groomName) ? u : null;
   } catch { return null; }
 }
+import { markHadCouple, machineHadCouple, startOnboardingFresh } from './onboardingFresh';
 const bumpKeys = (prev) => ({ ...prev, home: (prev.home || 0) + 1, budget: prev.budget + 1, guests: prev.guests + 1, timeline: prev.timeline + 1 });
 
 /* ── root app ────────────────────────────────────────────── */
@@ -248,6 +249,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           setCoupleId(cid);
           setRole(data.couples[0].role || null);
           setJourneyContext({ coupleId: cid });
+          markHadCouple();
           setMeStatus('ok');
           // session_resumed chờ summary tối đa 3 giây để mang đủ nhóm (hết hạn thì bắn với 'unknown').
           const synced = Promise.race([syncJourney(cid, 'initial'), new Promise((r) => setTimeout(r, 3000))]);
@@ -258,6 +260,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
         setMeStatus('ok');
         // Chưa có couple trên server: luôn có lối ra. Có hồ sơ dùng được thì vào thẳng màn gu.
         if (!obExplicit.current) {
+          if (!isGuest && machineHadCouple()) startOnboardingFresh(); // T-286: chỉ người đã đăng nhập; khách giữ quy tắc T-255
           const u = readLocalUser();
           setObStart(u ? { step: 'grid', seed: u } : { step: 'welcome', seed: null });
           setObOpen(true);
@@ -271,7 +274,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           setObOpen(true);
         }
       });
-  }, [syncJourney]);
+  }, [syncJourney, isGuest]);
 
   useEffect(() => {
     track('app_loaded');
@@ -342,6 +345,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
         budget: data.budget,  // đơn vị triệu
       });
       setCoupleId(cid);
+      markHadCouple();
       setMeStatus('ok');
       setObOpen(false);
       setRefreshKeys(bumpKeys);
