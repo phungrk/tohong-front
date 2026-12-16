@@ -36,6 +36,12 @@ function AuthRouter() {
   // Clerk 5 ở trang đã bấm không bao giờ qua đây (đã dọn ở bước bấm); các trang khác thì chỉ qua đây.
   observeAuth(isLoaded, isSignedIn);
 
+  // Dòng báo "dữ liệu dùng thử chưa gộp được" thuộc về lượt đăng xuất vừa rồi: người khác đăng nhập (dòng báo bị gỡ) thì xoá cờ,
+  // để phiên sau hết hạn không làm nó hiện lại. Tải lại trang không qua đây (lúc đó vẫn chưa đăng nhập) nên cờ và mốc hẹn giờ được giữ.
+  useEffect(() => {
+    if (isLoaded && isSignedIn) setNoticeFlag(false);
+  }, [isLoaded, isSignedIn]);
+
   return (
     <>
       <SignedIn>
