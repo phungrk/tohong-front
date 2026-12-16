@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
+  LogOut,
   MessageCircle,
   PanelLeftClose,
   Plus,
@@ -82,7 +83,7 @@ function BottomTabBar({ active, onSelect }) {
 }
 
 /* ── slim drawer ─────────────────────────────────────────── */
-function Drawer({ open, onClose, onNav, onNewChat, conversations, onOpenConversation }) {
+function Drawer({ open, onClose, onNav, onNewChat, conversations, onOpenConversation, onLogout }) {
   return (
     <>
       <button className={`drawer-scrim ${open ? 'is-open' : ''}`} type="button" aria-label="Đóng menu" onClick={onClose} />
@@ -120,6 +121,14 @@ function Drawer({ open, onClose, onNav, onNewChat, conversations, onOpenConversa
             </>
           )}
         </div>
+        {onLogout && (
+          <div style={{ padding: '4px 8px' }}>
+            <button className="drawer-link" type="button" onClick={() => { onClose(); onLogout(); }}>
+              <LogOut size={20} aria-hidden="true" />
+              <span>Đăng xuất</span>
+            </button>
+          </div>
+        )}
         <div className="drawer-profile">
           <div className="avatar">M&amp;B</div>
           <div>
@@ -144,7 +153,7 @@ import { markHadCouple, machineHadCouple, startOnboardingFresh } from './onboard
 const bumpKeys = (prev) => ({ ...prev, home: (prev.home || 0) + 1, budget: prev.budget + 1, guests: prev.guests + 1, timeline: prev.timeline + 1 });
 
 /* ── root app ────────────────────────────────────────────── */
-export default function App({ isGuest = false, onShowSignIn } = {}) {
+export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   const { tab, catId: budgetOpenCatId } = useRoute();
   const [drawer, setDrawer] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -478,6 +487,7 @@ export default function App({ isGuest = false, onShowSignIn } = {}) {
           onNewChat={startNewConversation}
           conversations={conversations}
           onOpenConversation={openConversation}
+          onLogout={isGuest ? undefined : onLogout}
         />
 
         <Onboarding open={obOpen} start={obStart} onDone={handleObDone} />
