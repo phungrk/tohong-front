@@ -18,3 +18,6 @@ test('chưa có bảng tỷ lệ hoặc chưa có tổng: base 0', () => {
   assert.equal(getCategoryBaseline('venue', 300, null).base, 0);
   assert.equal(getCategoryBaseline('venue', 0, PCT).base, 0);
 });
+test('tổng thập phân: tổng đúng T', () => {
+  for (const t of [333.5, 250.25]) assert.ok(Math.abs(Object.values(templateBaselines(PCT, t)).reduce((a, b) => a + b, 0) - t) < 1e-6);
+});
