@@ -18,6 +18,9 @@ import { useSavedVendorPhoto } from '../vendorImages.js';
 import { PhotoCredit } from '../ui/PhotoCredit.jsx';
 import { VendorIllustration } from '../vendorIllustrations.jsx';
 
+// T-297: 11 hạng mục mẫu nhận theo id (không theo tên): không xoá được vì GET /budget luôn bù lại chúng (muốn bỏ thì đặt số phân bổ về 0).
+const TEMPLATE_CAT_IDS = ['venue', 'ceremony', 'photography', 'jewelry', 'attire', 'decor', 'makeup', 'transport', 'stationery', 'honeymoon', 'reserve'];
+
 /* ── ItemRow (unchanged from original) ─────────────────────── */
 function ItemRow({ it, onAmt, onName, onRemove, venueItem = false, venueCalc = null }) {
   const [amtStr, setAmtStr] = useState(String(it.amt || 0));
@@ -529,7 +532,7 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
       </div>
 
       {/* Delete */}
-      {!isVendorCat && (
+      {!isVendorCat && !TEMPLATE_CAT_IDS.includes(cat.id) && (
         <div style={{ textAlign: 'center', paddingTop: 8 }}>
           <button onClick={() => { bud.remove(cat.id); onBack(); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--ink-400)', background: 'none', border: 'none', cursor: 'pointer' }}>
             <Icon name="trash-2" size={14} color="var(--ink-400)" /> Xoá hạng mục
