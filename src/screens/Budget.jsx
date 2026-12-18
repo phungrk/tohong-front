@@ -327,7 +327,7 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
   const catVendors = vendorCtx?.saved?.[cat.id] || { shortlisted: [], confirmed: null };
   const confirmedVendorId = catVendors.confirmed?.id;
   const allocated = amtOf(cat);
-  const { basePct, base } = getCategoryBaseline(cat.id, bud.totalTarget || 0);
+  const { basePct, base } = getCategoryBaseline(cat.id, bud.totalTarget || 0, bud.templatePct);
   const pct = bud.totalTarget > 0 ? Math.round(allocated / bud.totalTarget * 100) : 0;
   const diff = allocated - base;
   // Nhà hàng tiệc cưới (mã `venue`): tiền chi theo số bàn của vendor đang chốt trên máy này.
