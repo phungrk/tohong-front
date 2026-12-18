@@ -8,7 +8,7 @@ import { track } from '../../analytics.js';
 import { priceBand } from '../../journey.js';
 import { CardShell, CardHead, CardAction, GhostBtn } from './cards.jsx';
 import { ConnectAction } from './ConnectAction.jsx';
-import { priceText, fmtTr, shownMin } from '../../ui/priceText.js';
+import { fmtTr, vendorPriceText } from '../../ui/priceText.js';
 import { CAT_FALLBACK_GRAD, GENERIC_FALLBACK_GRAD, cssBg, usablePhotos } from '../../vendorImageUrls.js';
 import { PhotoCredit } from '../../ui/PhotoCredit.jsx';
 import { readSavedSig, sameSig, sigLabel } from '../../budget/savedBudgetSig.js';
@@ -436,7 +436,7 @@ export function VMatchChatCard({ catId, sig }) {
                       {/* giá trọn gói — đẩy xuống đáy */}
                       <div style={{ marginTop: 'auto', paddingTop: 5, fontFamily: 'var(--font-ui)', fontSize: 13.5,
                         fontWeight: 700, color: 'var(--ink-900)' }}>
-                        {priceText(shownMin(v), v.priceMax, v.perTable, true)}
+                        {vendorPriceText(v)}
                       </div>
                     </div>
                   </div>
@@ -681,7 +681,7 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
           </div>
           <div style={{ textAlign: 'right', flexShrink: 0 }}>
             <div style={{ fontFamily: 'var(--font-ui)', fontSize: 18, fontWeight: 700, color: 'var(--son-600)', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
-              {priceText(shownMin(vendor), vendor.priceMax, vendor.perTable, true)}
+              {vendorPriceText(vendor)}
             </div>
             {vendor.priceUnit && <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)', marginTop: 2 }}>{vendor.priceUnit}</div>}
           </div>
@@ -914,7 +914,7 @@ export function VPickerMultiChatCard({ catId, anchor }) {
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</div>
                 <PhotoCredit credit={creditOf(v)} />
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2 }}>
-                  <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: 'var(--son-600)', fontVariantNumeric: 'tabular-nums' }}>{priceText(shownMin(v), null, v.perTable)}</span>
+                  <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: 'var(--son-600)', fontVariantNumeric: 'tabular-nums' }}>{vendorPriceText(v)}</span>
                   {v.spec && <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)' }}>· {v.spec}</span>}
                 </div>
               </div>
@@ -1017,7 +1017,7 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
   const rows = [
     { label: 'Giá', val: (v) => (
         <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
-          <span>{priceText(shownMin(v), null, v.perTable)}</span>
+          <span>{vendorPriceText(v)}</span>
         </span>
       ), win: bestMask((v) => v.priceTotal, 'min') },
     ...(stale ? [] : [{ label: 'Phù hợp', val: (v) => (v.noScore ? '—' : `${v.match}%`), win: bestMask(scoreOf, 'max') }]),
@@ -1127,7 +1127,7 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
                 <span key={v.id}>{i > 0 && ' › '}<b>{v.name.split(' ')[0]} {v.match}%</b></span>
               ))}.{' '}
               <b>{ranked[0].name}</b> dẫn đầu — {(ranked[0].reasons?.[0] || ranked[0].why || 'điểm phù hợp cao nhất').toLowerCase()}.
-              {cheapest.id !== ranked[0].id && <> Nếu ưu tiên tiết kiệm, <b>{cheapest.name}</b> ({fmtTr(cheapest.priceTotal)}tr) đáng cân nhắc nhất.</>}
+              {cheapest.id !== ranked[0].id && <> Nếu ưu tiên tiết kiệm, <b>{cheapest.name}</b> ({vendorPriceText(cheapest)}) đáng cân nhắc nhất.</>}
             </div>
           </div>
         </div>}

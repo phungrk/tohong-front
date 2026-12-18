@@ -37,4 +37,34 @@ export function rangeTr(min, max) {
 
 // T-193: giá "từ" để hiển thị của một vendor: adaptVendor giữ giá nguyên gốc ở priceShown (null = chưa có giá);
 // vendor đã lưu từ trước không có trường này thì dùng priceTotal.
-export const shownMin = (v) => (v && 'priceShown' in v ? v.priceShown : v?.priceTotal);
+export const shownMin = (v) => (v && 'priceShown' in v ? v.priceShown : (v?.priceTotal ?? v?.price));
+
+// T-301: MỘT chữ giá cho một vendor ở mọi chỗ cặp đôi thấy giá riêng của vendor đó.
+// "5tr–16,2tr" | "4tr" (hai đầu cùng chữ) | "Đến 7tr" (chỉ đầu trên) | "Từ 3tr" (chỉ đầu dưới) | "Chưa có giá"; nhà hàng theo bàn thêm "/bàn" ở cuối.
+export function vendorPriceText(v, perTable = !!v?.perTable) {
+  const a = shownMin(v);
+  const b = v?.priceMax;
+  const noA = emptyPrice(a);
+  const noB = emptyPrice(b);
+  if (noA && noB) return 'Chưa có giá';
+  const unit = perTable ? '/bàn' : '';
+  if (noA) return `Đến ${fmtTr(b)}tr${unit}`;
+  if (noB) return `Từ ${fmtTr(a)}tr${unit}`;
+  const fa = fmtTr(a);
+  const fb = fmtTr(b);
+  return fa === fb ? `${fa}tr${unit}` : `${fa}tr–${fb}tr${unit}`;
+}
+
+// T-301: số tiền ghi vào khoản khi chốt vendor không phải nhà hàng: trung điểm của khoảng giá, làm tròn một lần
+// một chữ số lẻ (nửa đúng lên); chỉ một đầu thì chính đầu đó; không đầu nào thì 0.
+export function vendorAmount(v) {
+  const a = shownMin(v);
+  const b = v?.priceMax;
+  const noA = emptyPrice(a);
+  const noB = emptyPrice(b);
+  const r1 = (x) => Math.round(x * 10) / 10;
+  if (noA && noB) return 0;
+  if (noA) return r1(Number(b));
+  if (noB) return r1(Number(a));
+  return r1((Number(a) + Number(b)) / 2);
+}

@@ -44,3 +44,18 @@ test('T-193: giá rỗng và khoảng một đầu rỗng', () => {
   assert.equal(priceText(4, 5, false, true), '4tr–5tr');
   assert.equal(priceText(0, 5, false, true), '0tr–5tr');
 });
+
+test('T-301: một chữ giá và số chốt cho vendor', async () => {
+  const { vendorPriceText, vendorAmount } = await import('../src/ui/priceText.js');
+  assert.equal(vendorPriceText({ priceShown: 5, priceMax: 16.2 }), '5tr–16,2tr');
+  assert.equal(vendorPriceText({ priceShown: 4, priceMax: 4.04 }), '4tr');
+  assert.equal(vendorPriceText({ priceShown: null, priceMax: 7 }), 'Đến 7tr');
+  assert.equal(vendorPriceText({ priceShown: 3, priceMax: null }), 'Từ 3tr');
+  assert.equal(vendorPriceText({ priceShown: null, priceMax: null }), 'Chưa có giá');
+  assert.equal(vendorPriceText({ priceShown: 4.5, priceMax: 7.2, perTable: true }), '4,5tr–7,2tr/bàn');
+  assert.equal(vendorAmount({ priceShown: 5, priceMax: 16.2 }), 10.6);
+  assert.equal(vendorAmount({ priceShown: 1.5, priceMax: 5 }), 3.3);
+  assert.equal(vendorAmount({ priceShown: null, priceMax: 7 }), 7);
+  assert.equal(vendorAmount({ priceShown: 3, priceMax: null }), 3);
+  assert.equal(vendorAmount({}), 0);
+});
