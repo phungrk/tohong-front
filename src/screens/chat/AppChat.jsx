@@ -3,7 +3,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Icon } from '../../ui/Icon.jsx';
 import { useShowAfter, SkelRegion, Bar } from '../../ui/Skel.jsx';
-import { ThreadMark, Avatar, AgentTag } from '../../ui/atoms.jsx';
+import { ThreadMark, Avatar } from '../../ui/atoms.jsx';
 import { useBudget } from '../../budget/useBudget.js';
 import { GuestCard, TimelineCard, ChecklistCard, ChatBudgetMini } from './cards.jsx';
 import { api } from '../../api.js';
@@ -25,7 +25,7 @@ function AAssistant({ tag, children }) {
     <div style={{ display: 'flex', gap: 9, alignItems: 'flex-start' }}>
       <Avatar size={30} />
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 9 }}>
-        {tag && <AgentTag name={tag[0]} label={tag[1]} />}
+        {/* T-298 N2: không vẽ nhãn agent ở bong bóng AI */}
         {children}
       </div>
     </div>
@@ -164,23 +164,23 @@ function initialMessages(chatSession) {
 function makeTopics(budgetHook, coupleId) {
   return [
     { id: 'khach',    chip: 'Khách mời',  icon: 'users',          ask: 'Cho mình xem danh sách khách mời',
-      tag: ['users', 'guest-agent'],
+      tag: null,
       card: () => <GuestCard coupleId={coupleId} />,
       suggestions: ['Ai cần được nhắc RSVP trước?', 'Ước tính số bàn cần đặt', 'Gợi ý cách chia nhóm khách'] },
     { id: 'timeline', chip: 'Timeline',   icon: 'calendar-clock', ask: 'Timeline ngày cưới như thế nào?',
-      tag: ['calendar-clock', 'timeline-agent'],
+      tag: null,
       card: () => <TimelineCard coupleId={coupleId} />,
       suggestions: ['Rundown đang thiếu mốc nào?', 'Kiểm tra khoảng đệm di chuyển', 'Việc nào cần chốt trước?'] },
     { id: 'checklist', chip: 'Checklist', icon: 'list-checks',    ask: 'Mình còn việc gì cần làm?',
-      tag: ['list-checks', 'planner-agent'],
+      tag: null,
       card: () => <ChecklistCard coupleId={coupleId} />,
       suggestions: ['Chọn 3 việc ưu tiên tuần này', 'Việc nào đang có nguy cơ trễ?', 'Lập kế hoạch cho 7 ngày tới'] },
     { id: 'ngansach', chip: 'Ngân sách',  icon: 'wallet',         ask: 'Ngân sách đang phân bổ ra sao?',
-      tag: ['wallet', 'budget-agent'],
+      tag: null,
       card: () => <ChatBudgetMini budgetHook={budgetHook} />,
       suggestions: ['Khoản nào đang chiếm tỷ lệ cao?', 'Có thể tiết kiệm ở đâu?', 'Dự phòng hiện tại đã đủ chưa?'] },
     { id: 'vendor',   chip: 'Vendor',     icon: 'store',          ask: 'Tư vấn cách chọn studio chụp ảnh phù hợp giúp mình',
-      tag: ['store', 'vendor-agent'],
+      tag: null,
       card: null,
       suggestions: ['Nên ưu tiên chốt vendor nào?', 'Cần so sánh vendor theo tiêu chí gì?', 'Cần hỏi vendor những gì?'] },
   ];
