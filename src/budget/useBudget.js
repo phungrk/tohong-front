@@ -1,21 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
 import { api } from '../api.js';
 import { saveBegin, saveEnd } from './savedBudgetSig.js';
+import { templateBaselines, getCategoryBaseline } from './templateBaseline.js';
 import { toPayload, docToPayload, mergeBudget, extendBase } from './mergeBudget.js';
 
 // T-195: số phân bổ để HIỂN THỊ/tính tổng, đúng cách thẻ chat đọc (cards.jsx). Không dùng để ghi lại dữ liệu đã lưu.
 export const amtOf = (c) => Number(c?.allocated_tr) || 0;
 
-export const DEFAULT_CATEGORY_PCT = {
-  venue: 40, ceremony: 10, photography: 8, jewelry: 7, attire: 6,
-  decor: 6, makeup: 3, transport: 2, stationery: 2, honeymoon: 6, reserve: 10,
-};
-
-export function getCategoryBaseline(catId, budgetTarget) {
-  const basePct = DEFAULT_CATEGORY_PCT[catId] ?? 0;
-  const base = budgetTarget > 0 ? Math.round(budgetTarget * basePct / 100) : 0;
-  return { basePct, base };
-}
+export { templateBaselines, getCategoryBaseline };
 
 // color + icon are UI-only — not stored in API schema
 const CAT_META = {
@@ -52,6 +44,7 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0) {
     totalEstimatedTr: 0,
     totalVarianceTr: 0,
     budgetUsedPct: 0,
+    templatePct: null, // T-303: bảng tỷ lệ template do back trả
   });
   const [loaded, setLoaded] = useState(false); // đã nhận danh mục từ backend
   // Trạng thái tải (T-061): 'loading' → 'ready' (đã có phản hồi, kể cả 404 = chưa có dữ liệu) | 'error' (lỗi lần tải đầu, chưa có dữ liệu để giữ).
@@ -92,6 +85,7 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0) {
             totalEstimatedTr: Number(data.total_estimated_tr) || 0,
             totalVarianceTr: Number(data.total_variance_tr) || 0,
             budgetUsedPct: Number(data.budget_used_pct) || 0,
+            templatePct: data.template_pct || null,
           };
           if (errRef.current && baseRef.current) {
             // Đang có thay đổi chưa lưu được: ghép phần người dùng đã đổi lên bản server vừa tải (không để số/khoản đó biến mất im lặng);
@@ -227,6 +221,7 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0) {
     totalEstimated: meta.totalEstimatedTr,
     totalVariance: meta.totalVarianceTr,
     budgetUsedPct: meta.budgetUsedPct,
+    templatePct: meta.templatePct,
     setAmt, rename, toggleLock, remove, add,
     setItemAmt, renameItem, removeItem, addItem,
     itemsTotal,
