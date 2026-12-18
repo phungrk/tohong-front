@@ -59,6 +59,8 @@ function adaptVendor(bv, catId) {
       budget: Math.round((bk.budget ?? 0.5) * 100),
       style:  Math.round((bk.style ?? 0.5) * 100),
       avail:  Math.round((bk.availability ?? 0.5) * 100),
+      // T-300: chỉ back báo "confirmed" mới hiện thanh lịch; thiếu/null/giá trị lạ = chưa xác nhận.
+      availConfirmed: bv.match?.availabilityStatus === 'confirmed',
     },
     // Google Maps text reviews — real, but only scraped for a minority of vendors
     // (see tools/generate-vendor-pool.js). A handful of quotes, not a full sample.
@@ -711,7 +713,10 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
             </div>
           )) : (stale ? [] : [['Ngân sách', vendor.breakdown.budget, 'var(--sage-500)'],
             ['Phong cách', vendor.breakdown.style, 'var(--kim-400)'],
-            ['Lịch trống', vendor.breakdown.avail, 'var(--son-500)']]).map(([label, pct, color]) => (
+            ...(vendor.breakdown.availConfirmed ? [['Lịch trống', vendor.breakdown.avail, 'var(--son-500)']] : [['Chưa xác nhận lịch', null, null]])]).map(([label, pct, color]) => (
+            pct == null ? (
+            <div key={label} style={{ marginBottom: 7, fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: 'var(--ink-600)' }}>{label}</div>
+            ) : (
             <div key={label} style={{ marginBottom: 7 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3,
                 fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: 'var(--ink-600)' }}>
@@ -727,6 +732,7 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
                 </div>
               )}
             </div>
+            )
           ))}
           {/* câu AI: chờ điểm -> hai dòng skeleton (không câu mẫu mờ, không caret); điểm về mà không có câu AI -> câu mẫu của hàng (nếu có); câu AI về -> Typewriter như cũ */}
           {skelWait ? (
