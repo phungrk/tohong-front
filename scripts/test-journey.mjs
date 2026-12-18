@@ -81,10 +81,11 @@ test('buildCommonProps: thiếu context → unknown, không ném lỗi', () => {
 
 /* ── quy đổi giá + priceBand ─────────────────────────────── */
 
-test('confirmedAmount: hạng mục khác nhà hàng giữ công thức cũ (trung bình min/max, không nhân bàn)', () => {
+test('confirmedAmount: hạng mục khác nhà hàng là trung điểm làm tròn một chữ số lẻ (T-301), không nhân bàn', () => {
   const legacy = (vendor) => {
     const min = vendor.priceTotal ?? vendor.price ?? 0;
-    return vendor.priceMax != null ? (min + vendor.priceMax) / 2 : min;
+    const x = vendor.priceMax != null ? (min + vendor.priceMax) / 2 : min;
+    return Math.round(x * 10) / 10; // T-301: ghi làm tròn một lần
   };
   const vendors = [
     { priceTotal: 6 }, { priceTotal: 6, priceMax: 9 }, { price: 12 }, { priceTotal: 0 }, {},
