@@ -8,13 +8,16 @@ import { useShowAfter, SkelRegion, SkelHold, Bar, LoadError } from '../ui/Skel.j
 import { track } from '../analytics.js';
 import { useHistoryLayer } from '../nav.js';
 import { buildTemplate } from './checklistTemplates.js';
+import { saveBegin, saveEnd } from '../pendingWrites.js';
+import { daysUntilVN, dayMonth } from '../coupleView.js';
 
 const EMPTY_PHASES = [
   { id: 'ph_current', label: 'Việc cần làm', status: 'current', tasks: [] },
 ];
 
+// Nhãn giai đoạn đã qua theo việc đã làm (T-290): xong hết (và có việc) thì "Đã xong", còn lại "Đã qua".
 const PH_LABEL = {
-  done:     { color: 'var(--sage-600)', note: 'Đã xong' },
+  done:     { color: 'var(--sage-600)', note: 'Đã qua' },
   current:  { color: 'var(--kim-700)',  note: 'Đang làm' },
   upcoming: { color: 'var(--ink-400)',  note: null },
 };
@@ -199,6 +202,8 @@ function TlAddTaskSheet({ open, onClose, onAdd, phases }) {
   );
 }
 
+const phaseNote = (ph, s, doneN) => (ph.status === 'done' ? (ph.tasks.length >= 1 && doneN === ph.tasks.length ? 'Đã xong' : 'Đã qua') : s.note);
+
 function TlPrepTab({ phases, onToggle, onAdd }) {
   const currentPhase = phases.find((p) => p.status === 'current');
   const pendingCount = currentPhase ? currentPhase.tasks.filter((t) => !t.done).length : 0;
@@ -218,7 +223,7 @@ function TlPrepTab({ phases, onToggle, onAdd }) {
         return (
           <div key={ph.id}>
             <SectionHeader label={ph.label} color={s.color}
-              count={`${s.note ? s.note + ' · ' : ''}${doneN}/${ph.tasks.length}`} />
+              count={`${phaseNote(ph, s, doneN) ? phaseNote(ph, s, doneN) + ' · ' : ''}${doneN}/${ph.tasks.length}`} />
             {ph.tasks.map((t, ti) => (
               <ListRow key={t.id} leading={<CheckIcon done={t.done} />}
                 title={t.text} muted={t.done}
@@ -307,7 +312,7 @@ function TlDayTab({ rundown, suggestions, onToggle, onAdd, onAcceptSuggestion, o
   );
 }
 
-export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, onMenuOpen = () => {}, onOpenAI = () => {} }) {
+export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, weddingDate = null, onMenuOpen = () => {}, onOpenAI = () => {} }) {
   const [tab, setTab] = useState('prep');
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -344,7 +349,7 @@ export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, onMenuO
       .then(async ([data, summary]) => {
         if (cancelled) return;
         setLoaded(true); // cùng lô cập nhật với phases/wedding bên dưới (trước await đầu tiên)
-        const daysLeft = summary?.days_left ?? null;
+        const daysLeft = summary?.profile?.wedding_date ? daysUntilVN(summary.profile.wedding_date) : null; // theo lịch giờ VN
         setWedding({
           date: summary?.profile?.wedding_date || null,
           daysLeft,
@@ -373,12 +378,16 @@ export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, onMenuO
     return () => { cancelled = true; };
   }, [coupleId, tries]);
 
+  // Lần lưu đang chờ được đếm để Trang chủ đợi lưu xong rồi mới tải số liệu (pendingWrites.js).
+  const timerOn = useRef(false);
   const scheduleSave = (nextPhases, nextRundown) => {
     if (!coupleId) return;
     clearTimeout(saveTimer.current);
+    if (!timerOn.current) { timerOn.current = true; saveBegin(); }
     saveTimer.current = setTimeout(() => {
+      timerOn.current = false;
       api.putTimeline(coupleId, { phases: nextPhases, rundown: nextRundown })
-        .catch(() => {});
+        .catch(() => {}).finally(saveEnd);
     }, 800);
   };
 
@@ -431,9 +440,10 @@ export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, onMenuO
 
   const allTasks = phases.flatMap((p) => p.tasks);
   const donePrep = allTasks.filter((t) => t.done).length;
-  const weddingLabel = wedding.date
-    ? String(wedding.date).split('T')[0].split('-').slice(1).reverse().join('.')
-    : null;
+  // Ngày cưới hiệu lực: bản mới nhất App đang giữ (đổi ở Trang chủ), chưa có thì bản đã tải cùng kế hoạch.
+  const effDate = weddingDate || (wedding.date ? String(wedding.date).split('T')[0] : null);
+  const weddingLabel = dayMonth(effDate);
+  const daysLeft = effDate ? daysUntilVN(effDate) : null;
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--paper)', position: 'relative' }}>
@@ -447,7 +457,7 @@ export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, onMenuO
           <div style={{ flex: 1 }}>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 600, color: 'var(--ink-900)', lineHeight: 1.1 }}>Kế hoạch</div>
             <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-500)', marginTop: 1 }}>
-              {loaded ? `${donePrep}/${allTasks.length} việc xong${wedding.daysLeft != null ? ` · còn ${wedding.daysLeft} ngày` : ''}` : '\u00a0'}
+              {loaded ? `${donePrep}/${allTasks.length} việc xong${daysLeft != null ? ` · còn ${daysLeft} ngày` : ''}` : '\u00a0'}
             </div>
           </div>
           {weddingLabel && <div style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'var(--son-50)', border: '1px solid var(--son-200)', borderRadius: 'var(--r-pill)', padding: '5px 11px' }}>

@@ -10,6 +10,7 @@ const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN || 'dev';
 // localStorage không dùng được: token ngẫu nhiên trong bộ nhớ cho phiên trang, mất khi tải lại.
 // Không bao giờ có token cố định/dùng chung.
 import { uuidV4 } from './uuid.js';
+import { saveBegin, saveEnd } from './pendingWrites.js';
 
 const GUEST_TOKEN_KEY = 'th_guest_token';
 const GUEST_RE = /^guest_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -102,7 +103,7 @@ async function apiError(res) {
   return err;
 }
 
-async function req(method, path, body) {
+async function reqRaw(method, path, body) {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: await authHeaders(
@@ -112,6 +113,13 @@ async function req(method, path, body) {
   });
   if (!res.ok) throw await apiError(res);
   return res.json();
+}
+
+// Mọi lần ghi (không phải GET) được đếm là "đang chờ" tới khi có phản hồi, để Trang chủ tải số liệu sau khi lần ghi vừa xong (T-290).
+function req(method, path, body) {
+  if (method === 'GET') return reqRaw(method, path, body);
+  saveBegin();
+  return reqRaw(method, path, body).finally(saveEnd);
 }
 
 // Returns null on 404 instead of throwing — for resources that may not yet exist.

@@ -4,15 +4,8 @@
 import { api } from '../api.js';
 export { sameSig, sigLabel } from './sigLabel.js';
 
-let pending = 0;
-const waiters = [];
-
-export const saveBegin = () => { pending += 1; };
-export const saveEnd = () => {
-  pending = Math.max(0, pending - 1);
-  if (pending === 0) waiters.splice(0).forEach((r) => r());
-};
-const whenSaved = () => new Promise((resolve) => (pending === 0 ? resolve() : waiters.push(resolve)));
+import { saveBegin, saveEnd, whenSaved } from '../pendingWrites.js';
+export { saveBegin, saveEnd };
 
 /* { d, k } hoặc null nếu không đọc được. d = 0 khi vắng/<= 0; k = 0 nghĩa là "chưa có". */
 export async function readSavedSig(coupleId, catId) {
