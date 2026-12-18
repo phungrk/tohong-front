@@ -42,6 +42,9 @@ const PC_STYLES = {
   modern:      { vi:'Hiện đại tối giản', desc:'Clean, ít decor, tinh tế' },
   traditional: { vi:'Truyền thống',      desc:'Áo dài, nghi lễ, phong tục' },
 };
+// Tên gu trong câu (T-286): "Phong cách Hàn" đã có chữ "phong cách" nên bỏ tiền tố, giữ "Hàn" viết hoa; gu khác viết thường.
+const pcShort = (k) => (k === 'han' ? 'Hàn' : (PC_STYLES[k]?.vi || '').toLowerCase());
+const pcVenue = (k) => (k === 'han' ? 'phong cách Hàn' : (PC_STYLES[k]?.vi || '').toLowerCase());
 // Ảnh nằm trong public/onboarding/gu/ (tải bằng scripts/fetch-onboarding-photos.mjs). w/h là kích thước gốc:
 // ô ảnh giữ đúng tỷ lệ rộng-cao của ảnh gốc, không cắt.
 const PC_GRID = [
@@ -653,8 +656,8 @@ function OBStep3Result({ profile, data, onRestart, onFinish }) {
               textTransform:'uppercase', color:'var(--kim-500)' }}>Tơ Hồng sẽ ưu tiên</span>
           </div>
           {[
-            ['camera',     `Photographer phong cách ${PC_STYLES[top[0]?.key]?.vi?.toLowerCase()||''} tại ${city}`],
-            ['building-2', `Venue hợp tông ${PC_STYLES[top[1]?.key||top[0]?.key]?.vi?.toLowerCase()||''}, trong tầm ${budget}`],
+            ['camera',     `Photographer phong cách ${pcShort(top[0]?.key)} tại ${city}`],
+            ['building-2', `Venue hợp tông ${pcVenue(top[1]?.key||top[0]?.key)}, trong tầm ${budget}`],
           ].map(([ic,txt],i) => (
             <div key={i} style={{ display:'flex', alignItems:'flex-start', gap:8, padding:'4px 0' }}>
               <Icon name={ic} size={14} color="var(--son-500)" sw={1.9} style={{ marginTop:2, flexShrink:0 }}/>

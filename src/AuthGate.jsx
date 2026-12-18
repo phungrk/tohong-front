@@ -7,11 +7,14 @@ import {
   useUser,
   useClerk,
 } from '@clerk/clerk-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App.jsx';
 import { setTokenProvider, clearGuestToken, peekGuestToken, api } from './api.js';
+import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
+import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
+
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
@@ -26,6 +29,18 @@ export function AuthGate() {
 function AuthRouter() {
   const [showSignIn, setShowSignIn] = useState(false);
   const [guestOk] = useState(() => canMakeUuid());
+  const { isLoaded, isSignedIn } = useAuth();
+
+  // Sự kiện đăng xuất (nút ở trang này, tab khác, phiên hết hạn/thu hồi): trang chuyển từ đã đăng nhập sang chưa đăng nhập.
+  // Làm ngay trong lúc render, TRƯỚC khi cây khách dựng lần đầu, để khách không thấy/không ghi lại dữ liệu tài khoản cũ.
+  // Clerk 5 ở trang đã bấm không bao giờ qua đây (đã dọn ở bước bấm); các trang khác thì chỉ qua đây.
+  observeAuth(isLoaded, isSignedIn);
+
+  // Dòng báo "dữ liệu dùng thử chưa gộp được" thuộc về lượt đăng xuất vừa rồi: người khác đăng nhập (dòng báo bị gỡ) thì xoá cờ,
+  // để phiên sau hết hạn không làm nó hiện lại. Tải lại trang không qua đây (lúc đó vẫn chưa đăng nhập) nên cờ và mốc hẹn giờ được giữ.
+  useEffect(() => {
+    if (isLoaded && isSignedIn) setNoticeFlag(false);
+  }, [isLoaded, isSignedIn]);
 
   return (
     <>
@@ -36,6 +51,7 @@ function AuthRouter() {
         {/* Guest mode — App chạy bình thường với guest token.
             Không sinh nổi UUID v4 (thiếu cả randomUUID lẫn getRandomValues): không vào chế độ khách, buộc đăng nhập. */}
         {guestOk && <GuestApp onShowSignIn={() => setShowSignIn(true)} />}
+        {guestOk && <GuestDropNotice />}
         {!guestOk && <SignInOverlay onClose={() => {}} />}
         {guestOk && showSignIn && (
           <SignInOverlay onClose={() => setShowSignIn(false)} />
@@ -81,6 +97,12 @@ function GuestApp({ onShowSignIn }) {
 function AuthedApp({ onShowSignIn }) {
   const { getToken } = useAuth();
   const { isLoaded, user } = useUser();
+  const { signOut } = useClerk();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const busyRef = useRef(false);
+  const droppedRef = useRef(false); // token khách chưa gộp đã bị bỏ ở lần thử trước (Clerk lỗi): lần thử lại vẫn báo
 
   setTokenProvider(() => getToken());
 
@@ -113,7 +135,40 @@ function AuthedApp({ onShowSignIn }) {
     }
   }, [isLoaded, user]);
 
+  const closeFailed = useCallback(() => setSignOutFailed(false), []);
+
+  const confirmSignOut = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setSigningOut(true);
+    setSignOutFailed(false);
+    try {
+      // a-d: ghi bền xong hết TRƯỚC khi gọi Clerk (Clerk 5 điều hướng cứng, không phát "chưa đăng nhập" ở trang này).
+      const { dropped } = await prepareSignOut((t) => api.claimGuest(t));
+      if (dropped) droppedRef.current = true;
+      setNoticeFlag(droppedRef.current);
+      await signOut();
+    } catch {
+      // Clerk lỗi: vẫn đăng nhập, token Clerk giữ nguyên (nhà cung cấp token chỉ đổi ở sự kiện đăng xuất); gỡ cờ để dòng báo
+      // không hiện nhầm khi phiên hết hạn sau đó (cờ được ghi lại nếu bấm thử lại).
+      setNoticeFlag(false);
+      if (user) identify(user.id, { email: user.primaryEmailAddress?.emailAddress, name: user.fullName });
+      busyRef.current = false;
+      setSigningOut(false);
+      setConfirmOpen(false);
+      setSignOutFailed(true);
+    }
+  };
+
   if (!isLoaded || claiming) return null;
 
-  return <App isGuest={false} onShowSignIn={onShowSignIn} />;
+  return (
+    <>
+      <App isGuest={false} onShowSignIn={onShowSignIn} onLogout={() => { setSignOutFailed(false); setConfirmOpen(true); }} />
+      {confirmOpen && (
+        <LogoutDialog busy={signingOut} onConfirm={confirmSignOut} onCancel={() => { if (!busyRef.current) setConfirmOpen(false); }} />
+      )}
+      {signOutFailed && <SignOutFailedNotice onClose={closeFailed} />}
+    </>
+  );
 }

@@ -1,13 +1,45 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../../api.js';
 import { Icon } from '../../ui/Icon.jsx';
 import { ThreadMark } from '../../ui/atoms.jsx';
 import { loadSavedContact } from '../connectContext.js';
 
-const DAYS_LEFT = 48;
+// Ngày lịch hôm nay theo Asia/Ho_Chi_Minh (không phụ thuộc múi giờ máy).
+function todayVN() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function dayNumber(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd ?? ''));
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+  return Math.round(t.getTime() / 86400000);
+}
+// Số ngày lịch tới ngày cưới; null = không biết ngày cưới (thiếu, sai dạng, đã qua).
+function daysUntil(weddingDate) {
+  const w = dayNumber(weddingDate);
+  const t = dayNumber(todayVN());
+  if (w == null || t == null || w - t < 0) return null;
+  return w - t;
+}
+const PLAN_DAYS = { m1: 30, m3: 90, m6: 180, m12: 365 };
+function recommendedPlan(n) {
+  if (n == null) return null;
+  if (n <= 30) return 'm1';
+  if (n <= 90) return 'm3';
+  if (n <= 180) return 'm6';
+  return 'm12';
+}
+// Chữ dưới gói không nói sai so với số ngày thật (thời hạn gói nhỏ hơn N hoặc không biết N → chữ trung tính).
+function frameFor(p, n) {
+  if (n != null && PLAN_DAYS[p.id] >= n) return p.frame;
+  return p.id === 'm6' ? p.frame : `Dùng trong ${p.months} tháng`;
+}
 
 const PLANS = [
   { id: 'm1',  months: 1,  price: 99,  perMo: 99, frame: 'Cận ngày, cần gấp',          tag: null,             save: null },
-  { id: 'm3',  months: 3,  price: 249, perMo: 83, frame: 'Đủ đồng hành tới ngày cưới', tag: 'Hợp với bạn',    save: '-16%', rec: true },
+  { id: 'm3',  months: 3,  price: 249, perMo: 83, frame: 'Đủ đồng hành tới ngày cưới', tag: null,             save: '-16%' },
   { id: 'm6',  months: 6,  price: 399, perMo: 67, frame: 'Lên kế hoạch trọn vẹn',      tag: null,             save: '-33%' },
   { id: 'm12', months: 12, price: 599, perMo: 50, frame: 'Từ dạm ngõ đến ngày cưới',   tag: 'Tiết kiệm nhất', save: '-50%' },
 ];
@@ -22,7 +54,8 @@ const VALUE_PROPS = [
   { icon: 'heart-handshake', title: 'Đồng hành tận tâm',          sub: 'Như một wedding planner riêng, trong túi bạn' },
 ];
 
-function PlanRow({ p, selected, onSelect }) {
+function PlanRow({ p, selected, onSelect, rec, frame }) {
+  const tag = rec ? 'Hợp với bạn' : (p.id === 'm12' ? 'Tiết kiệm nhất' : null);
   return (
     <button onClick={onSelect} style={{ position: 'relative', width: '100%', textAlign: 'left', cursor: 'pointer',
       background: selected ? 'var(--son-50)' : 'var(--card)',
@@ -37,15 +70,15 @@ function PlanRow({ p, selected, onSelect }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
           <span style={{ fontFamily: 'var(--font-display)', fontSize: 18, fontWeight: 600, color: 'var(--ink-900)' }}>{p.months} tháng</span>
-          {p.tag && (
+          {tag && (
             <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em',
-              color: p.rec ? 'var(--son-700)' : 'var(--kim-700)',
-              background: p.rec ? 'var(--son-100)' : 'var(--kim-50)',
-              border: `1px solid ${p.rec ? 'var(--son-200)' : 'var(--kim-200)'}`,
-              borderRadius: 999, padding: '2px 8px' }}>{p.tag}</span>
+              color: rec ? 'var(--son-700)' : 'var(--kim-700)',
+              background: rec ? 'var(--son-100)' : 'var(--kim-50)',
+              border: `1px solid ${rec ? 'var(--son-200)' : 'var(--kim-200)'}`,
+              borderRadius: 999, padding: '2px 8px' }}>{tag}</span>
           )}
         </div>
-        <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)', marginTop: 2 }}>{p.frame}</div>
+        <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)', marginTop: 2 }}>{frame}</div>
       </div>
       <div style={{ textAlign: 'right', flexShrink: 0 }}>
         <div style={{ fontFamily: 'var(--font-ui)', fontSize: 16, fontWeight: 700, color: 'var(--ink-900)', fontVariantNumeric: 'tabular-nums' }}>{fmtVnd(p.price)}</div>
@@ -57,8 +90,22 @@ function PlanRow({ p, selected, onSelect }) {
   );
 }
 
-export function ScreenPaywall({ onConfirm, onTrial, onClose, trialUsed, unlocking = false, error = '', pending = null, viewer = false }) {
-  const [sel, setSel] = useState('m3');
+export function ScreenPaywall({ onConfirm, onTrial, onClose, trialUsed, unlocking = false, error = '', pending = null, viewer = false, coupleId = null }) {
+  const [userSel, setUserSel] = useState(null); // lựa chọn của người dùng luôn thắng gợi ý
+  const [weddingDate, setWeddingDate] = useState(null);
+  useEffect(() => {
+    if (!coupleId) return undefined;
+    let alive = true;
+    api.getSummary(coupleId)
+      .then((s) => { if (alive) setWeddingDate(s?.profile?.wedding_date ?? null); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [coupleId]);
+  const days = daysUntil(weddingDate);
+  const recId = recommendedPlan(days);
+  const sel = userSel ?? recId ?? 'm3';
+  const setSel = setUserSel;
+  const recPlan = PLANS.find((p) => p.id === recId);
   const [changeFrom, setChangeFrom] = useState(null); // yêu cầu đang chờ mà người dùng muốn đổi gói
   const changing = pending != null && changeFrom === pending; // yêu cầu mới (đổi gói xong) → về màn chờ
   const [contact, setContact] = useState(() => { const c = loadSavedContact(); return c.phone || c.zalo; });
@@ -72,7 +119,7 @@ export function ScreenPaywall({ onConfirm, onTrial, onClose, trialUsed, unlockin
         viewer={viewer}
         onTrial={onTrial}
         onBack={onClose}
-        onChange={() => { setSel(pending.plan); setChangeFrom(pending); }}
+        onChange={() => { setUserSel(pending.plan); setChangeFrom(pending); }}
         error={error}
       />
     );
@@ -114,17 +161,20 @@ export function ScreenPaywall({ onConfirm, onTrial, onClose, trialUsed, unlockin
           ))}
         </div>
 
+        {days != null && (
         <div style={{ display: 'flex', gap: 9, alignItems: 'center', padding: '11px 13px', background: 'var(--kim-50)',
           border: '1px solid var(--kim-200)', borderRadius: 'var(--r-md)', marginBottom: 14 }}>
           <Icon name="calendar-heart" size={18} color="var(--kim-600)" />
           <span style={{ flex: 1, fontFamily: 'var(--font-body)', fontSize: 14, color: 'var(--ink-900)', lineHeight: 1.45 }}>
-            Đám cưới còn <b>{DAYS_LEFT} ngày</b> — gói <b>3 tháng</b> là đủ để Tơ Hồng đồng hành tới tận ngày cưới.
+            {days === 0 ? <>Đám cưới diễn ra <b>hôm nay</b></> : <>Đám cưới còn <b>{days} ngày</b></>}
+            {' — '}gói <b>{recPlan.months} tháng</b>{PLAN_DAYS[recId] >= days ? ' là đủ để Tơ Hồng đồng hành tới tận ngày cưới.' : ' là gói dài nhất, hợp với thời gian còn lại.'}
           </span>
         </div>
+        )}
 
         <div className="ds-label" style={{ marginBottom: 9 }}>Chọn thời gian sử dụng</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          {PLANS.map((p) => <PlanRow key={p.id} p={p} selected={sel === p.id} onSelect={() => setSel(p.id)} />)}
+          {PLANS.map((p) => <PlanRow key={p.id} p={p} selected={sel === p.id} onSelect={() => setSel(p.id)} rec={p.id === recId} frame={frameFor(p, days)} />)}
         </div>
         <div style={{ height: 8 }} />
       </div>
