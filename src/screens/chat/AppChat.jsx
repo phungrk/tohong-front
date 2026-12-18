@@ -20,7 +20,7 @@ function AUserBubble({ children }) {
   );
 }
 
-function AAssistant({ tag, children }) {
+function AAssistant({ children }) {
   return (
     <div style={{ display: 'flex', gap: 9, alignItems: 'flex-start' }}>
       <Avatar size={30} />
