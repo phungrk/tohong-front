@@ -7,6 +7,7 @@ import {
   useUser,
   useClerk,
 } from '@clerk/clerk-react';
+import { viVN } from '@clerk/localizations';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App.jsx';
 import { setTokenProvider, clearGuestToken, peekGuestToken, api } from './api.js';
@@ -20,7 +21,7 @@ const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
 export function AuthGate() {
   return (
-    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/">
+    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={viVN}>
       <AuthRouter />
     </ClerkProvider>
   );
@@ -83,7 +84,7 @@ function SignInOverlay({ onClose }) {
             fontSize: 14, color: 'var(--ink-600)',
           }}
         >✕</button>
-        <SignIn routing="hash" />
+        <SignIn routing="hash" withSignUp />
       </div>
     </div>
   );
