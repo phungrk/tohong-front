@@ -64,7 +64,7 @@ function AuthRouter() {
 }
 
 function SignInOverlay({ onClose }) {
-  // Lối vào "Đăng ký" do app vẽ; form của Clerk chạy routing="virtual" để không ghi hash của Clerk lên #route của app (nav.js).
+  // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app; nav.js bỏ qua hash lạ.
   const [mode, setMode] = useState('in');
   const tab = (m, label) => (
     <button
@@ -105,8 +105,8 @@ function SignInOverlay({ onClose }) {
           {tab('up', 'Đăng ký')}
         </div>
         {mode === 'up'
-          ? <SignUp routing="virtual" />
-          : <SignIn routing="virtual" appearance={{ elements: { footerAction: { display: 'none' } } }} />}
+          ? <SignUp routing="hash" appearance={{ elements: { footerAction: { display: "none" } } }} />
+          : <SignIn routing="hash" appearance={{ elements: { footerAction: { display: 'none' } } }} />}
       </div>
     </div>
   );
