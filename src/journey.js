@@ -1,4 +1,5 @@
 // Hàm thuần cho đo hành trình (spec 003). KHÔNG import React/Vite để chạy được bằng `node --test`.
+import { vendorAmount } from './ui/priceText.js';
 // Mọi hàm ở đây chỉ trả về nhóm / nhãn; giá trị thô (ngân sách, số khách, ngày cưới) không bao giờ ra khỏi file này.
 
 const DAY_MS = 86400000;
@@ -115,8 +116,7 @@ export function venueCost(vendor, guests) {
 // Tiền chi lúc chốt vendor: venue theo số bàn (venueCost); hạng mục khác giữ nguyên (trung bình min/max).
 export function confirmedAmount(catId, vendor, guests) {
   if (catId === 'venue') return venueCost(vendor, guests).amt;
-  const min = vendor.priceTotal ?? vendor.price ?? 0;
-  return vendor.priceMax != null ? (min + vendor.priceMax) / 2 : min;
+  return vendorAmount(vendor); // T-301: trung điểm làm tròn một chữ số lẻ; một đầu thì chính đầu đó
 }
 
 // Nhóm giá vendor so với ngân sách hạng mục (R9). allocatedTr là MỘT SỐ (triệu); 0/thiếu → unknown.

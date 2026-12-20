@@ -8,7 +8,7 @@ import { useBudget, getCategoryBaseline, amtOf } from '../budget/useBudget.js';
 import { useVendorCtx, VENDOR_CATEGORIES } from './VendorCtx.jsx';
 import { track } from '../analytics.js';
 import { priceBand, venueCost } from '../journey.js';
-import { priceText, fmtTr, rangeTr } from '../ui/priceText.js';
+import { fmtTr, rangeTr, vendorPriceText, vendorAmount } from '../ui/priceText.js';
 import { ConnectAction } from './chat/ConnectAction.jsx';
 import { useConnect } from './connectContext.js';
 import { useOutsideFrameDismiss } from '../ui/useOutsideFrameDismiss.js';
@@ -28,6 +28,7 @@ function ItemRow({ it, onAmt, onName, onRemove, venueItem = false, venueCalc = n
   useEffect(() => { setAmtStr(String(it.amt || 0)); }, [it.amt]);
 
   const commitAmt = () => {
+    if (amtStr === String(it.amt || 0)) return; // T-301: chạm ô rồi rời đi mà không đổi gì thì giữ nguyên số (10,6 không thành 10)
     const n = parseInt(amtStr, 10);
     onAmt(isNaN(n) || n < 0 ? 0 : n);
   };
@@ -97,7 +98,7 @@ function ItemRow({ it, onAmt, onName, onRemove, venueItem = false, venueCalc = n
 }
 
 /* ── VendorDetailSheet ───────────────────────────────────────── */
-function VendorDetailSheet({ vendor, catId, catAllocated, open, onClose, onConfirm, onUnconfirm, onRemove, onNoteChange }) {
+function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, onConfirm, onUnconfirm, onRemove, onNoteChange }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [note, setNote] = useState(vendor?.note || '');
   const startYRef = useRef(null);
@@ -147,7 +148,8 @@ function VendorDetailSheet({ vendor, catId, catAllocated, open, onClose, onConfi
   if (!vendor) return null;
 
   const price = vendor.priceTotal ?? vendor.price ?? 0;
-  const diff = catAllocated > 0 && price > 0 ? price - catAllocated : null;
+  // T-301: số tiền so dự toán là số của khoản đã chốt (hoặc số sẽ ghi nếu chốt); null = không có khoản thì không có số.
+  const diff = catAllocated > 0 && spend > 0 ? spend - catAllocated : null;
   const isConfirmed = vendor.status === 'confirmed';
   // Trạng thái hiện tại từ backend (giá ghi đè của admin, vendor bị ẩn); vendor lưu từ trước chỉ có bản chụp giá cũ.
   const info = vendorInfoFor(vendor.id);
@@ -213,7 +215,7 @@ function VendorDetailSheet({ vendor, catId, catAllocated, open, onClose, onConfi
           {/* Price + status */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
             <span style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 600, color: 'var(--ink-900)', fontVariantNumeric: 'tabular-nums' }}>
-              {price > 0 ? priceText(price, null, perTable) : 'Chưa có giá'}
+              {vendorPriceText(vendor, perTable)}
             </span>
             {isConfirmed && (
               <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: 'var(--sage-600)', background: 'var(--sage-100)', borderRadius: 999, padding: '3px 10px' }}>Đã chốt</span>
@@ -335,6 +337,12 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
   const venueCalc = isVenue && catVendors.confirmed ? venueCost(catVendors.confirmed, bud.guests) : null;
   const vendorStatus = isVendorCat ? vendorCtx?.getCatStatus?.(cat.id) : null;
   const items = cat.items || [];
+  // T-301: khoản vendor đã chốt là nguồn số duy nhất; vendor "Đã chốt" mà không còn khoản thì không có số.
+  const spendOfVendor = (vendor) => {
+    if (vendor.id !== confirmedVendorId) return vendorAmount(vendor);
+    const item = items.find((it) => it.id === `vendor_${vendor.id}`);
+    return item ? (Number(item.amt) || 0) : 0;
+  };
 
   // Lấy trạng thái mới nhất (ẩn / nhãn giá) của các vendor đã lưu trong hạng mục này.
   const shortlistedIds = catVendors.shortlisted.map((v) => v.id).join(',');
@@ -433,7 +441,8 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
                 const price = vendor.priceTotal ?? vendor.price ?? 0;
                 // Vendor nhà hàng: so dự toán bằng tiền chi theo số bàn, không phải giá một bàn.
                 const vCalc = isVenue ? venueCost(vendor, bud.guests) : null;
-                const spend = vCalc ? (vCalc.status === 'ok' ? vCalc.amt : 0) : price;
+                // T-301: vendor đã chốt thì số là của khoản vendor_<id> (không có khoản thì không số); chưa chốt thì số sẽ ghi nếu chốt.
+                const spend = vCalc ? (vCalc.status === 'ok' ? vCalc.amt : 0) : spendOfVendor(vendor);
                 const diff = spend - allocated;
                 const info = vendorInfoFor(vendor.id);
                 return (
@@ -450,7 +459,7 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontFamily: 'var(--font-ui)', fontSize: 14, fontWeight: 600, color: 'var(--ink-900)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{vendor.name}</div>
                         <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-500)' }}>
-                          {price > 0 ? priceText(price, null, isVenue && !!info?.price_basis) : 'Chưa có giá'}{vendor.spec ? ` · ${vendor.spec}` : ''}
+                          {vendorPriceText(vendor, isVenue && !!info?.price_basis)}{vendor.spec ? ` · ${vendor.spec}` : ''}
                           {price > 0 && info?.priceMin != null && info.priceMin !== price
                             && <> · <span style={{ color: 'var(--ink-400)' }}>giá đã cập nhật</span></>}
                         </div>
@@ -549,11 +558,13 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
         const vendorForSheet = selectedVendor
           ? { ...selectedVendor, status: isConfirmedVendor ? 'confirmed' : 'shortlisted' }
           : null;
+        const sheetPrice = selectedVendor ? (selectedVendor.priceTotal ?? selectedVendor.price ?? 0) : 0;
         return (
           <VendorDetailSheet
             vendor={vendorForSheet}
             catId={cat.id}
             catAllocated={allocated}
+            spend={selectedVendor ? (isVenue ? sheetPrice : spendOfVendor(selectedVendor)) : 0}
             open={!!selectedVendorId}
             onClose={() => setSelectedVendorId(null)}
             onConfirm={() => { vendorCtx.confirmVendor(cat.id, selectedVendorId); setSelectedVendorId(null); }}
@@ -587,7 +598,14 @@ export function ScreenBudget({
   const showSk = useShowAfter(waiting);
   const retry = me.status === 'error' ? me.retry : bud.retry;
   const vendorCtx = useVendorCtx();
-  const confirmedTotal = vendorCtx?.getBudgetConfirmed?.(bud.loaded ? bud.guests : undefined) ?? 0;
+  // T-301: "Đã chốt" = tổng số của các khoản vendor đã chốt đang hiện ở các hạng mục (nhà hàng giữ công thức theo số bàn).
+  const confirmedTotal = (bud.cats || []).reduce((sum, c) => {
+    if (c.id === 'venue') {
+      const v = vendorCtx?.saved?.venue?.confirmed;
+      return sum + (v ? venueCost(v, bud.loaded ? bud.guests : vendorCtx?.guests).amt : 0);
+    }
+    return sum + (c.items || []).reduce((s, it) => s + (it.vendor && it.status === 'confirmed' ? (Number(it.amt) || 0) : 0), 0);
+  }, 0);
   const [compact, setCompact] = useState(false);
   const totalCardRef = useRef(null);
 
@@ -771,7 +789,9 @@ export function ScreenBudget({
               const vendorConfirmed = !!confirmedVendor;
               // Nhà hàng (mã `venue`): tiền chi theo số bàn; thiếu dữ liệu thì không hiện số.
               const venueCalc = cat.id === 'venue' && confirmedVendor ? venueCost(confirmedVendor, bud.guests) : null;
-              const vendorPrice = venueCalc ? venueCalc.amt : (confirmedVendor ? (confirmedVendor.priceTotal ?? confirmedVendor.price ?? 0) : 0);
+              // T-301: hạng mục khác nhà hàng lấy số của khoản vendor đã chốt; không có khoản thì không số.
+              const vendorItem = confirmedVendor && cat.id !== 'venue' ? (cat.items || []).find((it) => it.id === `vendor_${confirmedVendor.id}`) : null;
+              const vendorPrice = venueCalc ? venueCalc.amt : (vendorItem ? (Number(vendorItem.amt) || 0) : 0);
               const over = vendorConfirmed && vendorPrice > allocated;
 
               let subText;
