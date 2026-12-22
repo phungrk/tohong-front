@@ -131,11 +131,21 @@ export function GuestDeleteDialog({ name, count, busy, error, onConfirm, onClose
 }
 
 // Treo ngay trên khối dính đáy (gợi ý cài + thanh tab): luôn trong khung nhìn, không chiếm chỗ nên danh sách không nhảy.
-export function GuestNotices({ notices, onDismiss }) {
-  if (!notices.length) return null;
+// Cao tối đa 30% màn hình (nhiều dòng thì cuộn trong khối, dòng mới nhất ở trên) và báo chiều cao thật
+// qua onHeight để màn Khách mời chừa đúng chỗ ở cuối danh sách.
+export function GuestNotices({ notices, onDismiss, onHeight }) {
+  const ref = useRef(null);
+  const shown = notices.length > 0;
+  useEffect(() => {
+    if (!shown) return undefined;
+    const observer = new ResizeObserver(() => { if (ref.current) onHeight(ref.current.offsetHeight); });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [shown, onHeight]);
+  if (!shown) return null;
   return (
-    <div style={{ position: 'absolute', bottom: '100%', left: 0, right: 0, padding: '0 16px', maxHeight: '40dvh', overflowY: 'auto' }}>
-      {notices.map((n) => (
+    <div ref={ref} style={{ position: 'absolute', bottom: '100%', left: 0, right: 0, padding: '0 16px', maxHeight: '30dvh', overflowY: 'auto', overscrollBehavior: 'contain' }}>
+      {[...notices].reverse().map((n) => (
         <div key={n.id} role="alert" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 8, padding: '10px 10px 10px 14px',
           background: 'var(--ink-900)', color: '#fff', borderRadius: 12, boxShadow: 'var(--shadow-lg)', fontFamily: 'var(--font-ui)', fontSize: 14, lineHeight: 1.45 }}>
           <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{n.text}</span>

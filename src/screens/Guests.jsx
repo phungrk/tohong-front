@@ -52,7 +52,7 @@ const lateError = (kind, name) => (kind === 'save'
   : `Chưa xoá được khách ${name}. Vui lòng thử lại.`);
 
 // Sửa số người, vai trò, bên và xoá khách (T-318). Danh sách chỉ đổi sau khi máy chủ nhận.
-function useGuestEditing(gs, setGs, coupleId) {
+function useGuestEditing(gs, setGs, coupleId, onWritten) {
   // box = hộp sửa đang mở; confirm = hộp hỏi lại. seq phân biệt từng lần mở: hộp đã đóng không nhận lỗi.
   const [box, setBox, boxRef] = useLiveState(null);
   const [confirm, setConfirm, confirmRef] = useLiveState(null);
@@ -94,6 +94,7 @@ function useGuestEditing(gs, setGs, coupleId) {
     setBox({ ...sent, sent: true, error: '' });
     try {
       await api.updateGuest(coupleId, g.id, patch);
+      onWritten();
       settle(g.id);
       apply(patch);
     } catch {
@@ -131,6 +132,7 @@ function useGuestEditing(gs, setGs, coupleId) {
         return;
       }
     }
+    onWritten();
     settle(g.id);
     apply();
   };
@@ -198,20 +200,32 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKe
   const showSk = useShowAfter(waiting);
   const ready = !waiting && !failed && me.status !== 'error';
 
+  // Số lần ghi khách đã xong. Bản đọc bắt đầu trước một lần ghi đã xong có thể là số cũ: bỏ và đọc lại.
+  const writes = useRef(0);
+  const onWritten = useCallback(() => { writes.current += 1; }, []);
+
   // Load from server on mount
   useEffect(() => {
     if (!coupleId) return;
     setFailed(false);
     setLoaded(false);
-    api.getGuests(coupleId)
-      .then((data) => {
-        if (data?.guests !== undefined) {
-          setGs(data.guests);
-          if (data.capacity) setCap(data.capacity);
-        }
-        setLoaded(true);
-      })
-      .catch(() => { setFailed(true); });
+    let stale = false; // lượt tải này đã bị lượt mới thay
+    const load = () => {
+      const before = writes.current;
+      api.getGuests(coupleId)
+        .then((data) => {
+          if (stale) return;
+          if (writes.current !== before) { load(); return; }
+          if (data?.guests !== undefined) {
+            setGs(data.guests);
+            if (data.capacity) setCap(data.capacity);
+          }
+          setLoaded(true);
+        })
+        .catch(() => { if (!stale) setFailed(true); });
+    };
+    load();
+    return () => { stale = true; };
   }, [coupleId, tries, refreshKey]);
 
   // Optimistic cycle — update locally, then PATCH server
@@ -227,22 +241,22 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKe
         side: current?.side,
       });
       if (coupleId) {
-        api.updateGuest(coupleId, id, { status: nextStatus }).catch(() => {});
+        api.updateGuest(coupleId, id, { status: nextStatus }).catch(() => {}).finally(onWritten);
       }
       return next;
     });
-  }, [coupleId]);
+  }, [coupleId, onWritten]);
 
   // Optimistic rename
   const rename = useCallback((id, name) => {
     setGs((prev) => {
       const next = prev.map((g) => g.id === id ? { ...g, name } : g);
       if (coupleId) {
-        api.updateGuest(coupleId, id, { name }).catch(() => {});
+        api.updateGuest(coupleId, id, { name }).catch(() => {}).finally(onWritten);
       }
       return next;
     });
-  }, [coupleId]);
+  }, [coupleId, onWritten]);
 
   // Add new guest — optimistic local then sync id from server
   const add = useCallback(() => {
@@ -251,6 +265,7 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKe
       const body = { name: 'Khách mới', side, status: 'pending', count: 1, role: 'Bạn bè' };
       api.addGuest(coupleId, body)
         .then((res) => {
+          onWritten();
           if (res?.guest) setGs((prev) => [...prev, { ...res.guest, isNew: true }]);
         })
         .catch(() => {});
@@ -258,12 +273,13 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKe
       // Local draft before a profile exists; it is never presented as AI data.
       setGs((prev) => [...prev, { id: 'n' + Date.now(), name: 'Khách mới', side, status: 'pending', count: 1, role: 'Bạn bè', isNew: true }]);
     }
-  }, [coupleId, filter]);
+  }, [coupleId, filter, onWritten]);
 
-  const editing = useGuestEditing(gs, setGs, coupleId);
-  // Chừa chỗ cuối danh sách để cuộn được mọi thứ lên khỏi dòng báo. Chỉ nới, không thu: thu lại sẽ làm danh sách nhảy.
+  const editing = useGuestEditing(gs, setGs, coupleId, onWritten);
+  // Chừa cuối màn đúng bằng chiều cao khối dòng báo để cuộn được mọi thứ lên khỏi nó.
+  // Chỉ nới, không thu: thu lại sẽ làm danh sách nhảy.
   const [noticeRoom, setNoticeRoom] = useState(0);
-  if (editing.notices.length > noticeRoom) setNoticeRoom(editing.notices.length);
+  const growNoticeRoom = useCallback((h) => setNoticeRoom((room) => Math.max(room, h)), []);
 
   const sums = calcSums(gs);
   const list = gs.filter((x) => filter === 'all' || x.side === filter);
@@ -331,12 +347,12 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKe
           background: 'transparent', border: '1.5px dashed var(--son-200)', borderRadius: 'var(--r-md)', padding: '11px 0', cursor: 'pointer' }}>
           <Icon name="user-plus" size={16} color="var(--son-600)" /> Thêm khách mời
         </button>
-        {noticeRoom > 0 && <div aria-hidden="true" style={{ height: Math.min(noticeRoom, 3) * 76 }} />}
       </div>
       )}
 
+      {noticeRoom > 0 && <div aria-hidden="true" style={{ flexShrink: 0, height: noticeRoom }} />}
       {editing.dialogs}
-      {noticeDock && createPortal(<GuestNotices notices={editing.notices} onDismiss={editing.dismissNotice} />, noticeDock)}
+      {noticeDock && createPortal(<GuestNotices notices={editing.notices} onDismiss={editing.dismissNotice} onHeight={growNoticeRoom} />, noticeDock)}
     </div>
   );
 }
