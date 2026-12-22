@@ -35,7 +35,7 @@ function withMeta(cat) {
   return { ...m, ...cat, ...(rename ? { name: rename.to } : {}) };
 }
 
-export function useBudget(coupleId = null, initial = [], refreshKey = 0) {
+export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGuests = null) {
   const [cats, setCats] = useState(initial.map((c) => ({ ...c })));
   const [meta, setMeta] = useState({
     totalTr: 0,
@@ -61,6 +61,18 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0) {
   // Keep a ref to latest meta so scheduleSave closure always has current values
   const metaRef = useRef(meta);
   useEffect(() => { metaRef.current = meta; }, [meta]);
+
+  // T-319: số khách vừa lưu vào hồ sơ (máy chủ đã ghi cả bảng): cập nhật màn và nền ngay, để lần tự lưu sau không ghi đè số cũ.
+  const [seenSaved, setSeenSaved] = useState(savedGuests);
+  if (seenSaved !== savedGuests) {
+    setSeenSaved(savedGuests);
+    if (savedGuests) setMeta((m) => ({ ...m, guests: savedGuests.n }));
+  }
+  useEffect(() => {
+    if (!savedGuests) return;
+    metaRef.current = { ...metaRef.current, guests: savedGuests.n };
+    if (baseRef.current) baseRef.current = { ...baseRef.current, guests: savedGuests.n };
+  }, [savedGuests]);
 
   // Đặt màn theo một bản ghép (giữ trường chỉ có ở phía màn như locked, isNew).
   const applyDoc = (doc, extraMeta = {}) => {
