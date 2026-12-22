@@ -199,7 +199,7 @@ function budgetStatus(T, M) {
   return T > M ? `Vượt ${fmtTr(T - M)}tr` : `Còn ${fmtTr(M - T)}tr`;
 }
 
-export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, active = true, onCoupleLoaded, onProfileChanged, navigate = () => {}, onMenuOpen, onOpenAI = () => {} }) {
+export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, active = true, savedGuests = null, onCoupleLoaded, onProfileChanged, navigate = () => {}, onMenuOpen, onOpenAI = () => {} }) {
   const [data, setData] = useState(EMPTY);
   const [inviteOpen, setInviteOpen] = useState(false);
   useHistoryLayer(inviteOpen, () => setInviteOpen(false));
@@ -250,7 +250,8 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
       .catch(() => { if (!cancelled && hadData.current !== coupleId) setFailed(true); })
       .finally(() => { if (!cancelled) setLoaded(true); });
     return () => { cancelled = true; };
-  }, [coupleId, tries, active]); // eslint-disable-line react-hooks/exhaustive-deps
+    // savedGuests: số khách lưu xong sau khi Trang chủ đã tải (máy chủ chậm) thì tải lại, không giữ số cũ (T-319 H6).
+  }, [coupleId, tries, active, savedGuests]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDateSave = useCallback(async (iso) => {
     // Optimistic update
