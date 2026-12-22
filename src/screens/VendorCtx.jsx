@@ -34,7 +34,7 @@ function loadSaved(coupleId) {
   } catch { return {}; }
 }
 
-export function VendorProvider({ coupleId, onBudgetSync, children }) {
+export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, children }) {
   const [saved, setSaved] = useState({});
   const [budgetCats, setBudgetCats] = useState({}); // catId → allocated_tr, từ ngân sách thật
   const [guests, setGuests] = useState(0);
@@ -56,6 +56,13 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
       setGuests(Number(data?.guests) || 0);
     }).catch(() => {}).finally(() => setBudgetReady(true));
   }, [coupleId]);
+
+  // T-319: số khách vừa sửa ở tab Khách mời dùng ngay, không cần tải lại.
+  const [seenSaved, setSeenSaved] = useState(savedGuests);
+  if (seenSaved !== savedGuests) {
+    setSeenSaved(savedGuests);
+    if (savedGuests) setGuests(savedGuests.n);
+  }
 
   // Persist whenever saved or coupleId changes
   useEffect(() => {

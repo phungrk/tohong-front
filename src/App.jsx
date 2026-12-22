@@ -179,6 +179,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   const [conversations, setConversations] = useState([]);
   const [refreshKeys, setRefreshKeys] = useState({ budget: 0, guests: 0, timeline: 0 });
   const [vendorSeed, setVendorSeed] = useState(null);
+  const [savedGuests, setSavedGuests] = useState(null); // T-319: số khách vừa lưu ở tab Khách mời, đẩy sang Ngân sách và vendor
   const [chatSession, setChatSession] = useState({
     conversationId: null,
     messages: null,
@@ -442,16 +443,21 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
 
   const handleProfileEdited = useCallback(() => syncJourney(coupleId, 'profile_edit'), [syncJourney, coupleId]);
 
+  const handleGuestsSaved = useCallback((n) => {
+    setSavedGuests({ n });
+    handleProfileEdited();
+  }, [handleProfileEdited]);
+
   const screens = [
-    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} savedGuests={savedGuests} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     null, // chat is now the AI modal — not a screen
     <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} weddingDate={couple.date} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
-    <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
-    <ScreenGuests key={`guests-${refreshKeys.guests}`} me={me} coupleId={coupleId} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} savedGuests={savedGuests} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
+    <ScreenGuests key={`guests-${refreshKeys.guests}`} me={me} coupleId={coupleId} role={role} active={tab === 4} onCapacitySaved={handleGuestsSaved} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
   ];
 
   return (
-    <VendorProvider coupleId={coupleId} onBudgetSync={() => setRefreshKeys((prev) => ({ ...prev, budget: prev.budget + 1 }))}>
+    <VendorProvider coupleId={coupleId} savedGuests={savedGuests} onBudgetSync={() => setRefreshKeys((prev) => ({ ...prev, budget: prev.budget + 1 }))}>
     <div className="app-page">
       <div className="app-frame">
       <ConnectProvider coupleId={coupleId} role={role} isGuest={isGuest} onShowSignIn={onShowSignIn}>

@@ -176,7 +176,9 @@ export const api = {
 
   // ── Budget ─────────────────────────────────────────────────────────────────
   getBudget: (coupleId) => reqOrNull('GET', `/api/couples/${coupleId}/budget`),
-  putBudget: (coupleId, body) => req('PUT', `/api/couples/${coupleId}/budget`, body),
+  // T-319: lần ghi ngân sách không mang số khách. Số khách chỉ ghi qua hồ sơ (onboarding, tab Khách mời); nếu gửi kèm, một lần ghi tới muộn
+  // hay một màn cũ sẽ được máy chủ coi là đổi số khách và đè số mới. Thiếu `guests` thì máy chủ đọc số khách từ hồ sơ.
+  putBudget: (coupleId, body) => req('PUT', `/api/couples/${coupleId}/budget`, { ...body, guests: undefined }),
 
   // ── Timeline ───────────────────────────────────────────────────────────────
   getTimeline: (coupleId) => reqOrNull('GET', `/api/couples/${coupleId}/timeline`),
