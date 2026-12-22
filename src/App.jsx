@@ -173,12 +173,13 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
 
   const [coupleId, setCoupleId] = useState(null);
   // Hồ sơ cặp đôi cho menu trái và Kế hoạch: lấy từ summary của Trang chủ, đổi theo khi đổi ngày cưới (T-290). Chưa tải thì rỗng.
-  const [couple, setCouple] = useState({ bride: null, groom: null, date: null });
+  const [couple, setCouple] = useState({ bride: null, groom: null, date: undefined }); // date undefined = chưa biết, null = chưa có ngày
   const handleCoupleLoaded = useCallback((c) => setCouple((prev) => ({ ...prev, ...c })), []);
   const [role, setRole] = useState(null); // vai trò trong couple (owner | member | viewer), từ /api/me
   const [conversations, setConversations] = useState([]);
   const [refreshKeys, setRefreshKeys] = useState({ budget: 0, guests: 0, timeline: 0 });
   const [vendorSeed, setVendorSeed] = useState(null);
+  const [bottomDock, setBottomDock] = useState(null); // khối dính đáy: chỗ neo dòng báo lỗi ghi của màn Kế hoạch (T-320)
   const [chatSession, setChatSession] = useState({
     conversationId: null,
     messages: null,
@@ -445,7 +446,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   const screens = [
     <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     null, // chat is now the AI modal — not a screen
-    <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} weddingDate={couple.date} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenTimeline me={me} coupleId={coupleId} weddingDate={couple.date} refreshKey={refreshKeys.timeline} noticeDock={tab === 2 ? bottomDock : null} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
     <ScreenGuests key={`guests-${refreshKeys.guests}`} me={me} coupleId={coupleId} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
   ];
@@ -468,7 +469,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
           </div>
           {/* dính đáy vùng nhìn thấy: khối gợi ý cài (nếu có) ngay trên thanh tab */}
           <VVDebug gap={vvGap} />
-          <div style={{ position: 'sticky', bottom: 'var(--vv-bottom, 0px)', zIndex: 40 }}>
+          <div ref={setBottomDock} style={{ position: 'sticky', bottom: 'var(--vv-bottom, 0px)', zIndex: 40 }}>
             <InstallHint suppressed={obOpen} scrollHidden={hintHidden} />
             <BottomTabBar active={tab} onSelect={navigate} />
           </div>
