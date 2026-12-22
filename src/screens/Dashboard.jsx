@@ -401,8 +401,8 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
           </div>
         </div>
 
-        {/* upcoming */}
-        <DBUpcoming plan={plan} weddingDate={data.dateRaw} onRetry={retryPlan} onOpen={onOpenPlan} />
+        {/* upcoming: chỉ dựng khi đang ở Trang chủ, để tab ẩn không giữ bản sao tên việc của Kế hoạch trong trang */}
+        {active && <DBUpcoming plan={plan} weddingDate={data.dateRaw} onRetry={retryPlan} onOpen={onOpenPlan} />}
         <div style={{ height: 4 }} />
       </div>
       )}
