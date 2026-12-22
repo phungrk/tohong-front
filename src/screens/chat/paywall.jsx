@@ -129,9 +129,10 @@ export function ScreenPaywall({ onConfirm, onTrial, onClose, trialUsed, unlockin
       {/* hero */}
       <div style={{ flexShrink: 0, position: 'relative', padding: '46px 18px 18px', overflow: 'hidden',
         background: 'linear-gradient(160deg, var(--son-50) 0%, #fdf2ec 55%, var(--kim-50) 100%)', borderBottom: '1px solid var(--son-100)' }}>
-        <div style={{ position: 'absolute', top: 14, right: 14, cursor: 'pointer' }}>
+        <button type="button" onClick={onClose} aria-label="Đóng màn gói" style={{ position: 'absolute', top: 3, right: 3, width: 44, height: 44,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
           <Icon name="x" size={22} color="var(--ink-400)" />
-        </div>
+        </button>
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
           <div style={{ width: 54, height: 54, borderRadius: '50%', background: 'var(--card)', border: '1px solid var(--son-100)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: 'var(--shadow-gold)' }}>

@@ -7,6 +7,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { api } from './api.js';
+import { dropDraft } from './unanswered.js';
 import { track, endJourney, setJourneyContext } from './analytics.js';
 import {
   isProfileComplete, missingProfileFields, profileEventDecision,
@@ -373,6 +374,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   const openConversation = async (convId) => {
     // Lớp đang mở (ngăn kéo) đóng trước, rồi chat mở: tổng một bước, Back về trang trước lúc mở lớp.
     afterLayersClosed(() => setAiOpen(true));
+    dropDraft(); // câu của cuộc chưa lưu bỏ khi mở cuộc khác (T-315)
     setChatSession((current) => ({
       conversationId: convId,
       messages: null,
@@ -407,6 +409,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   };
 
   const startNewConversation = () => {
+    dropDraft();
     setChatSession((current) => ({
       conversationId: null,
       messages: null,

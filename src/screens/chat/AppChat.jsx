@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Icon } from '../../ui/Icon.jsx';
@@ -7,6 +7,8 @@ import { ThreadMark, Avatar } from '../../ui/atoms.jsx';
 import { useBudget } from '../../budget/useBudget.js';
 import { GuestCard, TimelineCard, ChecklistCard, ChatBudgetMini } from './cards.jsx';
 import { api } from '../../api.js';
+import * as unanswered from '../../unanswered.js';
+import { looseId } from '../../uuid.js';
 import { track } from '../../analytics.js';
 import { detectPlan, onceFlag, planFlagKey, safeIntentLabel, safeDomains } from '../../journey.js';
 
@@ -94,6 +96,44 @@ function BotMarkdown({ text }) {
       </Markdown>
     </div>
   );
+}
+
+// Câu bị từ chối vì hết lượt: dấu + nút "Gửi lại" ngay dưới câu (T-315).
+function UnansweredTurn({ text, disabled, onResend }) {
+  return (
+    <>
+      <AUserBubble>{text}</AUserBubble>
+      <div style={{ alignSelf: 'flex-end', display: 'flex', alignItems: 'center', gap: 10, marginTop: -10 }}>
+        <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-500)' }}>Chưa được trả lời</span>
+        <button type="button" disabled={disabled} onClick={onResend} style={{
+          minHeight: 44, padding: '0 14px', fontFamily: 'var(--font-ui)', fontSize: 12.5, fontWeight: 600,
+          color: 'var(--son-700)', background: 'var(--card)', border: '1px solid var(--son-200)', borderRadius: 'var(--r-pill)',
+          cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1,
+        }}>
+          Gửi lại
+        </button>
+      </div>
+    </>
+  );
+}
+
+// Ghép lượt "Gửi lại" đã được nhận vào luồng tin (cả khi người dùng đã rời cuộc rồi quay lại).
+function mergeLive(msgs, conv, turns) {
+  let next = msgs;
+  for (const turn of turns) {
+    const id = `resend-${turn.id}`;
+    const at = next.findIndex((x) => x._id === id);
+    if (at < 0 && turn.conv !== conv) continue;
+    const reply = {
+      who: 'ai', tag: null, card: null, _id: id,
+      intro: turn.error || turn.reply, _error: !!turn.error, _streaming: !turn.done,
+    };
+    if (at >= 0) { next = next.map((x, i) => (i === at ? reply : x)); continue; }
+    const last = next[next.length - 1];
+    const already = last?.who === 'me' && last.text === turn.text; // lịch sử vừa tải đã có câu này
+    next = [...next, ...(already ? [] : [{ who: 'me', text: turn.text, _id: `${id}-q` }]), reply];
+  }
+  return next;
 }
 
 // Lịch sử cuộc trò chuyện đang tải: bong bóng trái (trợ lý) và phải (bạn) xen kẽ (T-061).
@@ -305,6 +345,27 @@ export function AppChat({
   const msgIdRef  = useRef(0);
   const intentRef = useRef(null); // { label, domains } từ SSE `intent` của lượt chat hiện tại (không có văn bản)
 
+  // Câu chưa trả lời của đúng cuộc đang xem (T-315). Cuộc chưa lưu dùng khoá tạm tới khi server cấp id.
+  const [draftConv] = useState(() => unanswered.draftKey());
+  const [savedId, setSavedId] = useState(chatSession?.conversationId ?? null);
+  const conv = savedId ?? draftConv;
+  useSyncExternalStore(unanswered.subscribe, unanswered.getVersion);
+  const ready = !chatSession?.loading && !chatSession?.error;
+  const waiting = ready ? unanswered.list(conv) : [];
+  const resending = unanswered.isResending(conv);
+  const running = streaming || resending;
+  const resendLocked = streaming || unanswered.isBusy(conv);
+
+  useEffect(() => {
+    if (!ready) return undefined;
+    const sync = () => {
+      const turns = unanswered.liveTurns(); // chụp ngay: kho dọn lượt đã xong sau khi báo
+      if (turns.length) setMsgs((m) => mergeLive(m, conv, turns));
+    };
+    sync();
+    return unanswered.subscribe(sync);
+  }, [ready, conv]);
+
   // plan_generated: một lần mỗi loại kế hoạch cho mỗi cặp đôi (cờ localStorage). Không gửi văn bản đi.
   const trackPlan = (plan) => {
     if (!plan || !coupleId) return;
@@ -312,10 +373,10 @@ export function AppChat({
     track('plan_generated', { journey: 'planning', plan_type: plan.plan_type, source: plan.source });
   };
 
-  useEffect(() => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs, streaming]);
+  useEffect(() => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs, running, waiting.length]);
 
   const send = async (topic, freeText, { showCard = false, includeContext = showCard } = {}) => {
-    if (streaming) return;
+    if (running) return;
     const text = freeText || topic?.ask || '';
     if (!text.trim()) return;
 
@@ -327,7 +388,12 @@ export function AppChat({
       has_context: includeContext,
       message_len: text.length,
     });
-    setMsgs((m) => [...m, { who: 'me', text }]);
+    const at = unanswered.stamp();
+    const epoch = unanswered.getEpoch();
+    const turnId = looseId();
+    const meId = `me-${turnId}`;
+    const cardId = `card-${turnId}`;
+    setMsgs((m) => [...m, { who: 'me', text, _id: meId }]);
     setDraft('');
     if (topic && showCard) setUsed((u) => u.includes(topic.id) ? u : [...u, topic.id]);
 
@@ -348,13 +414,12 @@ export function AppChat({
     const followUps = includeContext ? topic?.suggestions ?? [] : [];
 
     if (pendingCard) {
-      msgIdRef.current += 1;
       setMsgs((m) => [...m, {
         who: 'ai',
         tag: pendingTag,
         intro: '',
         card: pendingCard,
-        _id: `card-${msgIdRef.current}`,
+        _id: cardId,
       }]);
     }
 
@@ -362,6 +427,8 @@ export function AppChat({
     msgIdRef.current += 1;
     const msgId = msgIdRef.current;
     setMsgs((m) => [...m, { who: 'ai', tag: pendingTag, intro: '', card: null, _id: msgId, _streaming: true }]);
+
+    const flight = unanswered.begin(convIdRef.current ?? draftConv);
 
     // Load context: explicit topic takes priority; otherwise use the current screen context
     const contextTopic = topic ?? ctxTopic;
@@ -374,6 +441,8 @@ export function AppChat({
       }
     }
 
+    if (epoch !== unanswered.getEpoch()) return; // đã đổi đăng nhập trong lúc chờ: không gửi
+
     let replyFailed = false;
     let replyText = ''; // chỉ để nhận biết bảng/danh sách cho plan_generated, không bao giờ gửi đi
     intentRef.current = null;
@@ -381,9 +450,11 @@ export function AppChat({
       coupleId,
       { conversationId: convIdRef.current, message: text, context },
       {
-        onConversation: (conv) => {
-          convIdRef.current = conv.id;
-          onConversationChange?.(conv.id);
+        onConversation: (c) => {
+          convIdRef.current = c.id;
+          if (flight.conv === unanswered.draftKey()) unanswered.saved(flight.conv, c.id);
+          setSavedId(c.id);
+          onConversationChange?.(c.id);
         },
         onIntent: (d) => {
           // Backend cũ không gửi sự kiện này: app vẫn chạy bình thường, chỉ thiếu chat_intent.
@@ -431,8 +502,11 @@ export function AppChat({
     ).catch((err) => {
       setStreaming(false);
       if (err.status === 402) {
-        // Remove the placeholder, trigger paywall
-        setMsgs((m) => m.filter((msg) => msg._id !== msgId));
+        if (epoch !== unanswered.getEpoch()) return; // đăng xuất rồi: không ghi lại câu
+        // Bỏ mọi thứ của lượt này khỏi luồng tin, giữ câu ở mục chưa trả lời, mở màn gói
+        setMsgs((m) => m.filter((msg) => msg._id !== msgId && msg._id !== meId && msg._id !== cardId));
+        if (topic && showCard) setUsed((u) => u.filter((id) => id !== topic.id));
+        unanswered.add({ id: turnId, conv: flight.conv, text, topic: contextTopic?.id ?? null, at });
         track('chat_trial_exhausted', { journey, topic_id: topic?.id ?? null });
         onPaywall?.();
       } else {
@@ -447,7 +521,92 @@ export function AppChat({
           } : msg
         ));
       }
-    });
+    }).finally(() => unanswered.end(flight));
+  };
+
+  // "Gửi lại": đúng nguyên văn, đúng chủ đề lúc đầu, dữ liệu chủ đề lấy bản hiện tại.
+  const resend = async (item) => {
+    if (streaming || unanswered.isBusy(item.conv) || !coupleId) return;
+    const epoch = unanswered.getEpoch();
+    const flight = unanswered.begin(item.conv, item.id);
+    const topic = TOPICS.find((t) => t.id === item.topic) ?? null;
+    const journey = topic?.id === 'vendor' ? 'vendor' : 'chat';
+    const update = (change) => unanswered.updateLive(item.id, change);
+    let accepted = false;
+    let replyFailed = false;
+    let replyText = '';
+    let intent = null;
+    try {
+      let context = null;
+      if (topic) {
+        try {
+          context = await loadTopicContext(coupleId, topic);
+        } catch {
+          context = { module: topic.id, data_status: 'unavailable' };
+        }
+      }
+      if (epoch !== unanswered.getEpoch()) return;
+      track('chat_message_sent', {
+        journey, topic_id: topic?.id ?? null, is_topic_chip: false, has_context: context != null, message_len: item.text.length,
+      });
+      await api.streamChat(
+        coupleId,
+        { conversationId: item.conv.startsWith('draft:') ? null : item.conv, message: item.text, context },
+        {
+          onAccepted: () => {
+            if (epoch !== unanswered.getEpoch()) return;
+            accepted = true;
+            unanswered.accept(item, flight);
+          },
+          onConversation: (c) => {
+            if (flight.conv === unanswered.draftKey()) {
+              convIdRef.current = c.id;
+              unanswered.saved(flight.conv, c.id);
+              setSavedId(c.id);
+            }
+            onConversationChange?.(c.id);
+          },
+          onIntent: (d) => {
+            const label = safeIntentLabel(d?.label);
+            intent = { label, domains: safeDomains(d?.domains) };
+            track('chat_intent', { journey, label, is_topic_chip: false });
+          },
+          onChunk: (chunk) => {
+            replyText += chunk;
+            update((turn) => ({ reply: turn.reply + chunk }));
+          },
+          onAction: (actionResult) => {
+            trackPlan(detectPlan({ action: actionResult }));
+            onAction?.(actionResult);
+          },
+          onDone: () => {
+            if (!replyFailed) trackPlan(detectPlan({ replyText, domains: intent?.domains }));
+            track('chat_reply_received', { journey, topic_id: topic?.id ?? null });
+            update(() => ({ done: true }));
+            onReply?.();
+            onConversationUpdated?.();
+          },
+          onError: (errMsg) => {
+            replyFailed = true;
+            track('chat_error', { journey, topic_id: topic?.id ?? null, error: errMsg, source: 'sse' });
+            update(() => ({ error: errMsg || 'Không kết nối được tới máy chủ — thử lại nhé 🙏', done: true }));
+          },
+        },
+      );
+    } catch (err) {
+      if (epoch !== unanswered.getEpoch()) return;
+      if (accepted) {
+        update(() => ({ error: err.message || 'Không kết nối được tới máy chủ — thử lại nhé 🙏', done: true }));
+      } else if (err.status === 402) {
+        track('chat_trial_exhausted', { journey, topic_id: topic?.id ?? null });
+        onPaywall?.();
+      } else {
+        // Chưa được nhận: câu giữ nguyên dấu và nút
+        track('chat_error', { journey, topic_id: topic?.id ?? null, error: err.message, source: 'fetch', status: err.status });
+      }
+    } finally {
+      unanswered.end(flight);
+    }
   };
 
   const remaining = TOPICS.filter((t) => !used.includes(t.id));
@@ -497,45 +656,50 @@ export function AppChat({
               {m.card && m.card()}
               <QuickReplies
                 items={m.suggestions}
-                disabled={streaming}
+                disabled={running}
                 onSelect={(suggestion) => send(null, suggestion)}
               />
               <RetryReply
-                disabled={streaming}
+                disabled={running}
                 onRetry={m.retryTopic
                   ? () => send(m.retryTopic, m.retryTopic.ask, { includeContext: true })
                   : null}
               />
             </AAssistant>
         )}
-        {streaming && !msgs[msgs.length - 1]?.intro && <TypingDots />}
+        {waiting.map((item) => (
+          <UnansweredTurn key={item.id} text={item.text}
+            disabled={resendLocked || unanswered.isSending(item.id)}
+            onResend={() => resend(item)} />
+        ))}
+        {(resending || (streaming && !msgs[msgs.length - 1]?.intro)) && <TypingDots />}
       </div>
 
       {/* composer */}
       <div style={{ flexShrink: 0, borderTop: '1px solid var(--line-100)', background: 'var(--paper)', padding: '10px 14px 22px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 9, background: 'var(--card)', border: '1px solid var(--line-200)',
           borderRadius: 'var(--r-xl)', padding: '6px 6px 6px 16px', boxShadow: 'var(--shadow-xs)' }}>
-          <input value={draft} onChange={(e) => setDraft(e.target.value)} disabled={streaming}
+          <input value={draft} onChange={(e) => setDraft(e.target.value)} disabled={running}
             aria-label="Nhắn cho Tơ Hồng"
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && draft.trim() && !streaming) {
+              if (e.key === 'Enter' && draft.trim() && !running) {
                 const hit = TOPICS.find((t) => draft.toLowerCase().includes(t.id) || draft.toLowerCase().includes(t.chip.toLowerCase()));
                 send(hit || null, draft.trim());
               }
             }}
-            placeholder={streaming ? 'Đang trả lời…' : 'Nhắn cho Tơ Hồng…'}
+            placeholder={running ? 'Đang trả lời…' : 'Nhắn cho Tơ Hồng…'}
             style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontFamily: 'var(--font-body)', fontSize: 16, color: 'var(--ink-900)' }} />
           <button
             onClick={() => {
-              if (draft.trim() && !streaming) {
+              if (draft.trim() && !running) {
                 const hit = TOPICS.find((t) => draft.toLowerCase().includes(t.id) || draft.toLowerCase().includes(t.chip.toLowerCase()));
                 send(hit || null, draft.trim());
               }
             }}
             aria-label="Gửi tin nhắn"
             style={{ width: 44, height: 44, borderRadius: '50%', border: 'none', flexShrink: 0,
-              background: (draft.trim() && !streaming) ? 'var(--son-500)' : 'var(--line-200)',
-              cursor: (draft.trim() && !streaming) ? 'pointer' : 'default',
+              background: (draft.trim() && !running) ? 'var(--son-500)' : 'var(--line-200)',
+              cursor: (draft.trim() && !running) ? 'pointer' : 'default',
               display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrow-up" size={18} color="#fff" sw={2.2} />
           </button>
