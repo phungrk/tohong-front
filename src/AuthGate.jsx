@@ -3,10 +3,12 @@ import {
   SignedIn,
   SignedOut,
   SignIn,
+  SignUp,
   useAuth,
   useUser,
   useClerk,
 } from '@clerk/clerk-react';
+import { viVN } from '@clerk/localizations';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App.jsx';
 import { setTokenProvider, clearGuestToken, peekGuestToken, api } from './api.js';
@@ -20,7 +22,7 @@ const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
 export function AuthGate() {
   return (
-    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/">
+    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={viVN}>
       <AuthRouter />
     </ClerkProvider>
   );
@@ -29,6 +31,9 @@ export function AuthGate() {
 function AuthRouter() {
   const [showSignIn, setShowSignIn] = useState(false);
   const [guestOk] = useState(() => canMakeUuid());
+  // Trở về từ Google (OAuth) ở <app>#/sso-callback: hoàn tất đăng nhập TRƯỚC khi App/nav.js dựng (nav.js đổi hash lạ về #/trang-chu).
+  // Chụp ở lần render đầu, trước mọi con.
+  const [ssoPending, setSsoPending] = useState(() => /^#\/sso-callback/.test(window.location.hash));
   const { isLoaded, isSignedIn } = useAuth();
 
   // Sự kiện đăng xuất (nút ở trang này, tab khác, phiên hết hạn/thu hồi): trang chuyển từ đã đăng nhập sang chưa đăng nhập.
@@ -41,6 +46,8 @@ function AuthRouter() {
   useEffect(() => {
     if (isLoaded && isSignedIn) setNoticeFlag(false);
   }, [isLoaded, isSignedIn]);
+
+  if (ssoPending) return <SsoCallback onDone={() => setSsoPending(false)} />;
 
   return (
     <>
@@ -61,7 +68,46 @@ function AuthRouter() {
   );
 }
 
+function SsoCallback({ onDone }) {
+  const { handleRedirectCallback } = useClerk();
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    const finish = () => {
+      // Không hoàn tất được: về trang chủ ở chế độ khách (hash lạ không còn).
+      if (/^#\/sso-callback/.test(window.location.hash)) window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/trang-chu');
+      onDone();
+    };
+    Promise.resolve(handleRedirectCallback({
+      signInUrl: '/#/', signUpUrl: '/#/',
+      signInFallbackRedirectUrl: '/', signUpFallbackRedirectUrl: '/',
+      signInForceRedirectUrl: '/', signUpForceRedirectUrl: '/',
+    }, (to) => {
+      // Điều hướng của Clerk sau khi xong: chỉ trong app, không reload cứng.
+      if (typeof to === 'string' && to.startsWith('/') && !to.startsWith('//')) window.history.replaceState(null, '', to);
+      finish();
+    })).then(() => { if (/^#\/sso-callback/.test(window.location.hash)) finish(); }).catch(finish);
+  }, [handleRedirectCallback, onDone]);
+  return null;
+}
+
 function SignInOverlay({ onClose }) {
+  // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app; nav.js bỏ qua hash lạ.
+  const [mode, setMode] = useState('in');
+  const tab = (m, label) => (
+    <button
+      type="button"
+      onClick={() => setMode(m)}
+      aria-pressed={mode === m}
+      style={{
+        flex: 1, padding: '10px 12px', cursor: 'pointer', border: 'none',
+        borderRadius: 10, fontSize: 14, fontWeight: 600,
+        background: mode === m ? 'var(--card)' : 'transparent',
+        color: mode === m ? 'var(--ink-900, #222)' : 'var(--ink-600)',
+      }}
+    >{label}</button>
+  );
   return (
     <div
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
@@ -83,7 +129,13 @@ function SignInOverlay({ onClose }) {
             fontSize: 14, color: 'var(--ink-600)',
           }}
         >✕</button>
-        <SignIn routing="hash" />
+        <div style={{ display: 'flex', gap: 4, padding: 4, marginBottom: 8, borderRadius: 12, background: 'rgba(255,255,255,0.6)' }}>
+          {tab('in', 'Đăng nhập')}
+          {tab('up', 'Đăng ký')}
+        </div>
+        {mode === 'up'
+          ? <SignUp routing="hash" appearance={{ elements: { footerAction: { display: "none" } } }} />
+          : <SignIn routing="hash" appearance={{ elements: { footerAction: { display: 'none' } } }} />}
       </div>
     </div>
   );
