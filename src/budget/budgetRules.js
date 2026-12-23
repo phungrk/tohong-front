@@ -30,24 +30,44 @@ export function honeymoonShift({ from, to, r, n }) {
 }
 
 // N nhớ trên máy theo cặp đôi; tiền tố th_ nên đăng xuất xoá được (planner/front/auth INV-004).
+// N đi cùng số Tuần trăng mật đã lưu (v), không ghi lúc kéo: `sent` ghi ngay trước khi gửi, thành `ok` khi máy chủ nhận.
+// Nhờ vậy lưu lỗi rồi tải lại thì N về theo số đã lưu; tải lại lúc đang gửi mà máy chủ đã nhận thì nhận ra qua v.
 const undrawnKey = (coupleId) => `th_hm_undrawn_${coupleId}`;
-export function readUndrawn(coupleId) {
-  if (!coupleId) return 0;
-  try { return Math.max(0, Number(localStorage.getItem(undrawnKey(coupleId))) || 0); } catch { return 0; }
+function readRecord(coupleId) {
+  try { return JSON.parse(localStorage.getItem(undrawnKey(coupleId))) || null; } catch { return null; }
 }
-export function writeUndrawn(coupleId, n) {
-  if (!coupleId) return;
-  try {
-    if (n > 0) localStorage.setItem(undrawnKey(coupleId), String(n));
-    else localStorage.removeItem(undrawnKey(coupleId));
-  } catch { /* storage bị chặn: coi như N = 0 */ }
+function writeRecord(coupleId, rec) {
+  try { localStorage.setItem(undrawnKey(coupleId), JSON.stringify(rec)); } catch { /* storage bị chặn: coi như N = 0 */ }
+}
+export function sendUndrawn(coupleId, v, n) {
+  writeRecord(coupleId, { ...readRecord(coupleId), sent: { v, n } });
+}
+// Bản ghi đã bị xoá giữa chừng (đăng xuất) thì không tạo lại.
+export function commitUndrawn(coupleId) {
+  const rec = readRecord(coupleId);
+  if (rec?.sent) writeRecord(coupleId, { ok: rec.sent });
+}
+// N ứng với số Tuần trăng mật máy chủ đang giữ.
+export function savedUndrawn(coupleId, v) {
+  const rec = readRecord(coupleId);
+  if (rec?.sent && rec.sent.v === v && rec.ok?.v !== v) {
+    commitUndrawn(coupleId);
+    return Math.max(0, Number(rec.sent.n) || 0);
+  }
+  return Math.max(0, Number(rec?.ok?.n) || 0);
 }
 
-// H5: tiền mừng dự kiến. Tỷ lệ tới, hai mức và danh sách thành phố do Capu giữ (ADR-214).
+// H5: tiền mừng dự kiến. Tỷ lệ tới, hai mức do Capu giữ (ADR-214).
 const ATTEND_RATE = 0.75;
-const BIG_CITIES = ['TP.HCM', 'TP HCM', 'HCM', 'Hồ Chí Minh', 'TP. Hồ Chí Minh', 'TP Hồ Chí Minh', 'Thành phố Hồ Chí Minh', 'Sài Gòn', 'Hà Nội']
-  .map((c) => c.toLowerCase());
+// Cùng bộ nhận thành phố với back (lib/vendorMatcher.js normaliseCity, T-169), chỉ phần TP.HCM và Hà Nội.
+// Khác back có chủ ý: hồ sơ không có thành phố là mức nhỏ (spec H5).
+const BIG_CITY_CODES = ['hcmc', 'tphcm', 'hcm', 'sg', 'hn', 'han'];
+const BIG_CITY_NAMES = ['hcmc', 'tphcm', 'hồchíminh', 'hochiminh', 'saigon', 'sàigòn', 'hanoi', 'hànội'];
+const isBigCity = (city) => {
+  const c = String(city || '').normalize('NFC').toLowerCase().replace(/[.\s]+/g, '');
+  return BIG_CITY_CODES.includes(c) || BIG_CITY_NAMES.some((name) => c.includes(name));
+};
 export function giftEstimate(guests, city) {
-  const perGuest = BIG_CITIES.includes(String(city || '').normalize('NFC').trim().toLowerCase()) ? 1 : 0.5;
+  const perGuest = isBigCity(city) ? 1 : 0.5;
   return Math.floor(guests * ATTEND_RATE * perGuest + 0.5 + 1e-9);
 }

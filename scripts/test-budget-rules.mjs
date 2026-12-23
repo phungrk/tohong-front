@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ownItemsSum, withItems, honeymoonShift, giftEstimate } from '../src/budget/budgetRules.js';
+import { ownItemsSum, withItems, honeymoonShift, giftEstimate, sendUndrawn, commitUndrawn, savedUndrawn } from '../src/budget/budgetRules.js';
 
 const item = (id, amt, extra = {}) => ({ id, amt, ...extra });
 
@@ -37,4 +37,26 @@ test('tiền mừng theo số khách và thành phố, làm tròn 0,5 lên', () 
   assert.equal(giftEstimate(200, 'Đà Nẵng'), 75);
   assert.equal(giftEstimate(101, ''), 38);
   assert.equal(giftEstimate(2, 'Hà Nội'), 2);
+});
+
+test('tiền mừng nhận thành phố như back: mã chat ghi và chữ có kèm quận là mức lớn', () => {
+  for (const city of ['HCMC', 'HN', 'sg', 'Han', 'TP. HCM', 'Quận 1, TP.HCM', 'Ho Chi Minh', 'Sai Gon', 'Ha Noi', 'Hà Nội'.normalize('NFD')]) {
+    assert.equal(giftEstimate(200, city), 150, city);
+  }
+  for (const city of ['DN', 'Đà Nẵng', 'Hải Phòng', 'Huế', '', null]) assert.equal(giftEstimate(200, city), 75, String(city));
+});
+
+test('N đi cùng số đã lưu: lưu lỗi thì giữ N cũ, máy chủ đã nhận thì lấy N mới, đăng xuất giữa chừng không tạo lại', () => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  sendUndrawn('c', 100, 82);
+  commitUndrawn('c');
+  sendUndrawn('c', 150, 132); // không commit: lưu lỗi hoặc tải lại giữa chừng
+  assert.equal(savedUndrawn('c', 100), 82);
+  assert.equal(savedUndrawn('c', 150), 132);
+  sendUndrawn('c', 0, 0);
+  store.clear();
+  commitUndrawn('c');
+  assert.equal(store.size, 0);
+  delete globalThis.localStorage;
 });

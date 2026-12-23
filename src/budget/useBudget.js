@@ -4,7 +4,7 @@ import { saveBegin, saveEnd } from './savedBudgetSig.js';
 import { budgetQueue } from './writeQueue.js';
 import { templateBaselines, getCategoryBaseline } from './templateBaseline.js';
 import { toPayload, docToPayload, mergeBudget } from './mergeBudget.js';
-import { withItems, honeymoonShift, readUndrawn, writeUndrawn } from './budgetRules.js';
+import { withItems, honeymoonShift, sendUndrawn, commitUndrawn, savedUndrawn } from './budgetRules.js';
 
 // T-195: số phân bổ để HIỂN THỊ/tính tổng, đúng cách thẻ chat đọc (cards.jsx). Không dùng để ghi lại dữ liệu đã lưu.
 export const amtOf = (c) => Number(c?.allocated_tr) || 0;
@@ -43,6 +43,8 @@ const applyCats = (prev, list) => list.map((c) => {
   return withMeta({ ...old, ...c, items: (c.items || []).map((it) => ({ ...(old.items || []).find((x) => x.id === it.id), ...it })) });
 });
 const applyPatches = (doc, patches) => patches.reduce((d, p) => mergeBudget(d, p.before, p.after), doc);
+const honeymoonOf = (cats) => amtOf((cats || []).find((c) => c.id === 'honeymoon'));
+const lastUndrawn = (patches) => [...patches].reverse().find((p) => p.undrawn != null)?.undrawn;
 
 export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGuests = null) {
   const queue = budgetQueue(coupleId);
@@ -70,6 +72,9 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
   const flushedRef = useRef(null); // bản trên màn tại lần đưa vào hàng gần nhất: khác bản đang hiện = phần chưa đưa vào hàng
   const timerOn = useRef(false);   // đang chờ gộp 800ms
   const unregister = useRef(null);
+  // T-316 H4: N ("phần chưa rút được") đi cùng số đang hiện; patchUndrawnRef = N của phần đang chờ gộp.
+  const undrawnRef = useRef(0);
+  const patchUndrawnRef = useRef(null);
 
   // T-319: số khách vừa lưu vào hồ sơ (máy chủ đã ghi cả bảng): cập nhật màn và nền ngay, để lần tự lưu sau không ghi đè số cũ.
   const [seenSaved, setSeenSaved] = useState(savedGuests);
@@ -88,7 +93,11 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
 
   // Đặt màn theo một bản của máy chủ, cộng phần đang chờ/chưa lưu và phần đang chờ gộp.
   const rebase = (serverDoc, extraMeta = {}) => {
-    const base = applyPatches(serverDoc, [...unsavedRef.current, ...queue.pendingPatches()]);
+    const patches = [...unsavedRef.current, ...queue.pendingPatches()];
+    const base = applyPatches(serverDoc, patches);
+    undrawnRef.current = patchUndrawnRef.current
+      ?? lastUndrawn(patches)
+      ?? savedUndrawn(coupleId, honeymoonOf(serverDoc.categories));
     const view = timerOn.current ? mergeBudget(base, flushedRef.current, screen()) : base;
     const metaOf = (d, m) => ({ ...m, ...extraMeta, totalTr: Number(d.total_tr) || 0, guests: Number(d.guests) || 0, mungTr: Number(d.mung_tr) || 0 });
     flushedRef.current = toPayload(applyCats(catsRef.current, base.categories), metaOf(base, metaRef.current));
@@ -142,7 +151,10 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
           const merged = applyPatches(docToPayload(doc), sent);
           out = toPayload(merged.categories, { totalTr: merged.total_tr, guests: merged.guests, mungTr: merged.mung_tr });
         }
+        const n = lastUndrawn(sent);
+        if (n != null) sendUndrawn(coupleId, honeymoonOf(out.categories), n);
         await api.putBudget(coupleId, out);
+        if (n != null) commitUndrawn(coupleId);
         return out;
       },
       done: (ok) => {
@@ -160,7 +172,8 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
     clearTimeout(saveTimer.current);
     timerOn.current = false;
     unregister.current?.();
-    const patch = { before: flushedRef.current || screen(), after: screen() };
+    const patch = { before: flushedRef.current || screen(), after: screen(), undrawn: patchUndrawnRef.current };
+    patchUndrawnRef.current = null;
     flushedRef.current = patch.after;
     enqueueSave(patch);
     saveEnd();
@@ -203,9 +216,10 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
       if (id === 'honeymoon') {
         const { reserve, undrawn } = honeymoonShift({
           from: amtOf(cs.find((c) => c.id === 'honeymoon')), to: val,
-          r: amtOf(cs.find((c) => c.id === 'reserve')), n: readUndrawn(coupleId),
+          r: amtOf(cs.find((c) => c.id === 'reserve')), n: undrawnRef.current,
         });
-        writeUndrawn(coupleId, undrawn);
+        undrawnRef.current = undrawn;
+        patchUndrawnRef.current = undrawn;
         return cs.map((c) => {
           if (c.id === 'honeymoon') return { ...c, allocated_tr: val };
           if (c.id === 'reserve') return { ...c, allocated_tr: reserve };
