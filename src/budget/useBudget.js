@@ -4,6 +4,7 @@ import { saveBegin, saveEnd } from './savedBudgetSig.js';
 import { budgetQueue } from './writeQueue.js';
 import { templateBaselines, getCategoryBaseline } from './templateBaseline.js';
 import { toPayload, docToPayload, mergeBudget } from './mergeBudget.js';
+import { withItems, honeymoonShift, readUndrawn, writeUndrawn } from './budgetRules.js';
 
 // T-195: số phân bổ để HIỂN THỊ/tính tổng, đúng cách thẻ chat đọc (cards.jsx). Không dùng để ghi lại dữ liệu đã lưu.
 export const amtOf = (c) => Number(c?.allocated_tr) || 0;
@@ -195,16 +196,19 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
 
   // honeymoon là mục thêm sau (init 0%). Khi user phân bổ honeymoon, rút tương ứng
   // từ reserve (dự phòng) — giữ tổng = budget, không đụng các mục khác. Nếu reserve
-  // không đủ thì kẹp về 0 (UI sẽ cảnh báo vượt).
+  // không đủ thì kẹp về 0 (UI sẽ cảnh báo vượt); phần chưa rút được nhớ lại để lúc giảm không trả dư (T-316 H4).
   const setAmt = (id, amt) =>
     mutate((cs) => {
       const val = Math.max(0, Math.round(amt));
       if (id === 'honeymoon') {
-        const cur = cs.find((c) => c.id === 'honeymoon');
-        const delta = val - amtOf(cur);
+        const { reserve, undrawn } = honeymoonShift({
+          from: amtOf(cs.find((c) => c.id === 'honeymoon')), to: val,
+          r: amtOf(cs.find((c) => c.id === 'reserve')), n: readUndrawn(coupleId),
+        });
+        writeUndrawn(coupleId, undrawn);
         return cs.map((c) => {
           if (c.id === 'honeymoon') return { ...c, allocated_tr: val };
-          if (c.id === 'reserve') return { ...c, allocated_tr: Math.max(0, amtOf(c) - delta) };
+          if (c.id === 'reserve') return { ...c, allocated_tr: reserve };
           return c;
         });
       }
@@ -223,22 +227,17 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
       color: 'var(--dao-300)', icon: 'plus', items: [], isNew: true,
     }]);
 
+  // Thao tác làm đổi tiền mục con đi qua withItems: Dự toán không thấp hơn tổng mục con tự nhập (T-316 H2).
+  const editItems = (cid, fn) =>
+    mutate((cs) => cs.map((c) => (c.id === cid ? withItems(c, fn(c.items || [])) : c)));
   const setItemAmt = (cid, iid, amt) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: (c.items || []).map((it) => (it.id === iid ? { ...it, amt: Math.max(0, Math.round(amt)) } : it)) }
-      : c)));
+    editItems(cid, (items) => items.map((it) => (it.id === iid ? { ...it, amt: Math.max(0, Math.round(amt)) } : it)));
   const renameItem = (cid, iid, name) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: (c.items || []).map((it) => (it.id === iid ? { ...it, name } : it)) }
-      : c)));
+    editItems(cid, (items) => items.map((it) => (it.id === iid ? { ...it, name } : it)));
   const removeItem = (cid, iid) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: (c.items || []).filter((it) => it.id !== iid) }
-      : c)));
+    editItems(cid, (items) => items.filter((it) => it.id !== iid));
   const addItem = (cid) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: [...(c.items || []), { id: 'i' + Date.now(), name: 'Hạng mục con', amt: 0, isNew: true }] }
-      : c)));
+    editItems(cid, (items) => [...items, { id: 'i' + Date.now(), name: 'Hạng mục con', amt: 0, isNew: true }]);
   const itemsTotal = (c) => (c.items || []).reduce((s, it) => s + (it.amt || 0), 0);
 
   return {

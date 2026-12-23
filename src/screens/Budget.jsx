@@ -5,6 +5,8 @@ import { AIButton } from '../ui/AIButton.jsx';
 import { EditName, AllocSlider } from '../ui/atoms.jsx';
 import { BaselineSlider } from '../components/BaselineSlider.jsx';
 import { useBudget, getCategoryBaseline, amtOf } from '../budget/useBudget.js';
+import { ownItemsSum, giftEstimate } from '../budget/budgetRules.js';
+import { api } from '../api.js';
 import { useVendorCtx, VENDOR_CATEGORIES } from './VendorCtx.jsx';
 import { track } from '../analytics.js';
 import { priceBand, venueCost } from '../journey.js';
@@ -332,12 +334,56 @@ function SaveErrorBanner({ bud }) {
   );
 }
 
+/* T-316 H1: chạm tên hạng mục để đổi. Enter hoặc chạm ra ngoài thì lưu; Esc hoặc để trống giữ tên cũ. */
+function CatName({ name, onRename }) {
+  const [draft, setDraft] = useState(null); // null = không sửa
+  const cancelled = useRef(false);
+  const style = { fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 600, color: 'var(--ink-900)', flex: 1, minWidth: 0 };
+  const commit = () => {
+    const next = (draft || '').trim();
+    setDraft(null);
+    if (!cancelled.current && next && next !== name) onRename(next);
+  };
+  if (draft === null) {
+    return (
+      <span title="Đổi tên" onClick={() => { cancelled.current = false; setDraft(name); }}
+        style={{ ...style, cursor: 'text', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+    );
+  }
+  return (
+    <input
+      autoFocus
+      value={draft}
+      maxLength={60}
+      aria-label="Tên hạng mục"
+      onChange={(e) => setDraft(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') { cancelled.current = true; setDraft(null); }
+      }}
+      style={{ ...style, border: 'none', borderBottom: '2px solid var(--son-400)', outline: 'none', background: 'var(--son-50)', borderRadius: '3px 3px 0 0', padding: '0 3px' }}
+    />
+  );
+}
+
 /* ── BudgetCatDetail ─────────────────────────────────────────── */
 function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpenAI }) {
   const [selectedVendorId, setSelectedVendorId] = useState(null);
   useHistoryLayer(!!selectedVendorId, () => setSelectedVendorId(null));
   const [flowOpen, setFlowOpen] = useState(false);
   const [askRemoveId, setAskRemoveId] = useState(null); // thẻ đang hỏi "Bỏ … khỏi danh sách?"
+  const [askDeleteId, setAskDeleteId] = useState(null); // T-316 H3: hạng mục đang hỏi xoá
+  const askDelete = askDeleteId === cat.id;
+  useHistoryLayer(askDelete, () => setAskDeleteId(null)); // Back = Huỷ
+  useEffect(() => {
+    if (!askDelete) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setAskDeleteId(null); }; // Esc = Huỷ
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [askDelete]);
   const flowBtnRef = useRef(null);
   const { ensureVendorInfo, vendorInfoFor } = useConnect();
   const isVendorCat = VENDOR_CATEGORIES.some(vc => vc.id === cat.id);
@@ -346,12 +392,14 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
   const allocated = amtOf(cat);
   const { basePct, base } = getCategoryBaseline(cat.id, bud.totalTarget || 0, bud.templatePct || Object.fromEntries((bud.cats || []).filter((c) => TEMPLATE_CAT_IDS.includes(c.id)).map((c) => [c.id, c.pct]))) // dự phòng khi back chưa trả template_pct: lấy `pct` từng hạng mục (cũng do back cấp);
   const pct = bud.totalTarget > 0 ? Math.round(allocated / bud.totalTarget * 100) : 0;
-  const diff = allocated - base;
   // Nhà hàng tiệc cưới (mã `venue`): tiền chi theo số bàn của vendor đang chốt trên máy này.
   const isVenue = cat.id === 'venue';
   const venueCalc = isVenue && catVendors.confirmed ? venueCost(catVendors.confirmed, bud.guests) : null;
   const vendorStatus = isVendorCat ? vendorCtx?.getCatStatus?.(cat.id) : null;
   const items = cat.items || [];
+  // T-316 H2: thanh trượt và Reset không xuống dưới tổng mục con tự nhập.
+  const floor = Math.ceil(ownItemsSum(items));
+  const resetTo = Math.max(base, floor);
   // T-301: khoản vendor đã chốt là nguồn số duy nhất; vendor "Đã chốt" mà không còn khoản thì không có số.
   const spendOfVendor = (vendor) => {
     if (vendor.id !== confirmedVendorId) return vendorAmount(vendor);
@@ -372,7 +420,7 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
         <button onClick={onBack} aria-label="Quay lại" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
           <Icon name="chevron-left" size={24} color="var(--ink-700)" />
         </button>
-        <span style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 600, color: 'var(--ink-900)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cat.name}</span>
+        <CatName key={cat.id} name={cat.name} onRename={(n) => bud.rename(cat.id, n)} />
         {isVendorCat && vendorStatus && vendorStatus !== 'none' && (
           <span style={{
             fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, flexShrink: 0,
@@ -409,19 +457,20 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
             <BaselineSlider
               value={allocated}
               max={bud.totalTarget || 300}
+              min={floor}
               base={base}
               step={base > 0 && base < 50 ? 1 : 5}
               onChange={(v) => bud.setAmt(cat.id, v)}
             />
           </div>
           <button
-            onClick={() => { bud.setAmt(cat.id, base); track('budget_category_reset', { category_id: cat.id, from: allocated, to: base }); }}
-            disabled={diff === 0}
+            onClick={() => { bud.setAmt(cat.id, resetTo); track('budget_category_reset', { category_id: cat.id, from: allocated, to: resetTo }); }}
+            disabled={allocated === resetTo}
             style={{
               display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0,
               fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: 'var(--son-600)',
-              background: 'none', border: 'none', cursor: diff === 0 ? 'default' : 'pointer',
-              padding: '4px 0', opacity: diff === 0 ? 0.35 : 1,
+              background: 'none', border: 'none', cursor: allocated === resetTo ? 'default' : 'pointer',
+              padding: '4px 0', opacity: allocated === resetTo ? 0.35 : 1,
             }}
           >
             <Icon name="rotate-ccw" size={12} color="var(--son-600)" />
@@ -566,9 +615,21 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
       {/* Delete */}
       {!isVendorCat && !TEMPLATE_CAT_IDS.includes(cat.id) && (
         <div style={{ textAlign: 'center', paddingTop: 8 }}>
-          <button onClick={() => { bud.remove(cat.id); onBack(); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--ink-400)', background: 'none', border: 'none', cursor: 'pointer' }}>
-            <Icon name="trash-2" size={14} color="var(--ink-400)" /> Xoá hạng mục
-          </button>
+          {askDelete ? (
+            <>
+              <div style={{ fontFamily: 'var(--font-ui)', fontSize: 14, color: 'var(--ink-700)', marginBottom: 14, overflowWrap: 'anywhere' }}>
+                Xoá hạng mục <strong>{cat.name}</strong>?
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+                <button autoFocus onClick={() => setAskDeleteId(null)} style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, padding: '9px 20px', borderRadius: 999, background: 'var(--sand)', border: '1px solid var(--line-200)', cursor: 'pointer', color: 'var(--ink-700)' }}>Huỷ</button>
+                <button onClick={() => { bud.remove(cat.id); onBack(); }} style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, padding: '9px 20px', borderRadius: 999, background: 'var(--danger-500)', border: 'none', cursor: 'pointer', color: '#fff' }}>Xác nhận xoá</button>
+              </div>
+            </>
+          ) : (
+            <button onClick={() => setAskDeleteId(cat.id)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--ink-400)', background: 'none', border: 'none', cursor: 'pointer' }}>
+              <Icon name="trash-2" size={14} color="var(--ink-400)" /> Xoá hạng mục
+            </button>
+          )}
         </div>
       )}
 
@@ -630,6 +691,16 @@ export function ScreenBudget({
     }
     return sum + (c.items || []).reduce((s, it) => s + (it.vendor && it.status === 'confirmed' ? (Number(it.amt) || 0) : 0), 0);
   }, 0);
+  // T-316 H5: thành phố trong hồ sơ để ước tiền mừng. Chưa đọc được (đang tải, lỗi) thì chưa hiện dòng, không đoán.
+  const [profileCity, setProfileCity] = useState(null); // { coupleId, city }
+  useEffect(() => {
+    if (!coupleId) return undefined;
+    let cancelled = false;
+    api.getSummary(coupleId)
+      .then((s) => { if (!cancelled) setProfileCity({ coupleId, city: s?.profile?.city || '' }); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [coupleId, refreshKey]);
   const [compact, setCompact] = useState(false);
   const totalCardRef = useRef(null);
 
@@ -674,6 +745,8 @@ export function ScreenBudget({
   const allocPct = target > 0 ? Math.min(100, Math.round((total / target) * 100)) : 0;
   const confirmPct = target > 0 ? Math.min(100, Math.round((confirmedTotal / target) * 100)) : 0;
   const statusText = target <= 0 ? 'Chưa đặt mục tiêu' : over === 0 ? 'Cân đối' : over > 0 ? `Vượt ${fmtTr(over)}tr` : `Còn ${fmtTr(Math.abs(over))}tr`;
+
+  const gift = bud.guests > 0 && profileCity && profileCity.coupleId === coupleId ? giftEstimate(bud.guests, profileCity.city) : null;
 
   const openCat = openCatId ? bud.cats.find(c => c.id === openCatId) : null;
 
@@ -786,10 +859,10 @@ export function ScreenBudget({
             <div style={{ position: 'absolute', left: 0, top: 0, height: '100%', width: allocPct + '%', background: 'var(--ink-200)', borderRadius: 999, transition: 'width .18s' }} />
             <div style={{ position: 'absolute', left: 0, top: 0, height: '100%', width: confirmPct + '%', background: 'var(--sage-500)', borderRadius: 999, transition: 'width .18s' }} />
           </div>
-          {bud.mung > 0 && (
+          {gift !== null && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line-100)' }}>
               <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-500)' }}>Tiền mừng dự kiến</span>
-              <span style={{ fontFamily: 'var(--font-ui)', fontSize: 13.5, fontWeight: 600, color: 'var(--sage-500)', fontVariantNumeric: 'lining-nums tabular-nums' }}>+{fmtTr(bud.mung)}tr → thực ~{fmtTr(Math.max(0, total - bud.mung))}tr</span>
+              <span style={{ fontFamily: 'var(--font-ui)', fontSize: 13.5, fontWeight: 600, color: 'var(--sage-500)', fontVariantNumeric: 'lining-nums tabular-nums' }}>+{fmtTr(gift)}tr → thực ~{fmtTr(Math.max(0, total - gift))}tr</span>
             </div>
           )}
         </div>

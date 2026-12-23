@@ -4,7 +4,7 @@ import { fmtTr } from '../ui/priceText.js';
 // Baseline marker never sits closer than this to the left end of the track
 const MIN_BASE_POS = 0.2;
 
-export function BaselineSlider({ value, max = 300, base, step = 5, onChange }) {
+export function BaselineSlider({ value, max = 300, min = 0, base, step = 5, onChange }) {
   const [local, setLocal] = useState(value);
   const dragging = useRef(false);
   const boxRef = useRef(null);
@@ -15,7 +15,8 @@ export function BaselineSlider({ value, max = 300, base, step = 5, onChange }) {
   }, [value]);
 
   const commit = (v) => {
-    const clamped = Math.min(Math.max(Math.round(v / step) * step, 0), max);
+    // `min` = sàn (tổng mục con, T-316): thắng cả `max` khi mục con lớn hơn ngân sách.
+    const clamped = Math.max(Math.min(Math.max(Math.round(v / step) * step, 0), max), min);
     setLocal(clamped);
     if (clamped !== lastSent.current) { lastSent.current = clamped; onChange(clamped); }
   };
