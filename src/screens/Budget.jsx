@@ -97,6 +97,21 @@ function ItemRow({ it, onAmt, onName, onRemove, venueItem = false, venueCalc = n
   );
 }
 
+/* Hỏi lại trước khi bỏ vendor khỏi danh sách (nút X trên thẻ và trong chi tiết vendor). */
+function RemoveVendorConfirm({ name, onCancel, onConfirm }) {
+  return (
+    <div style={{ textAlign: 'center' }}>
+      <div style={{ fontFamily: 'var(--font-ui)', fontSize: 14, color: 'var(--ink-700)', marginBottom: 14, overflowWrap: 'anywhere' }}>
+        Bỏ <strong>{name}</strong> khỏi danh sách?
+      </div>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+        <button onClick={onCancel} style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, padding: '9px 20px', borderRadius: 999, background: 'var(--sand)', border: '1px solid var(--line-200)', cursor: 'pointer', color: 'var(--ink-700)' }}>Huỷ</button>
+        <button onClick={onConfirm} style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, padding: '9px 20px', borderRadius: 999, background: 'var(--danger-500)', border: 'none', cursor: 'pointer', color: '#fff' }}>Xác nhận xóa</button>
+      </div>
+    </div>
+  );
+}
+
 /* ── VendorDetailSheet ───────────────────────────────────────── */
 function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, onConfirm, onUnconfirm, onRemove, onNoteChange }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -265,15 +280,7 @@ function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, 
 
           {/* Confirm delete sub-state */}
           {confirmDelete ? (
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontFamily: 'var(--font-ui)', fontSize: 14, color: 'var(--ink-700)', marginBottom: 14 }}>
-                Bỏ <strong>{vendor.name}</strong> khỏi danh sách?
-              </div>
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-                <button onClick={() => setConfirmDelete(false)} style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, padding: '9px 20px', borderRadius: 999, background: 'var(--sand)', border: '1px solid var(--line-200)', cursor: 'pointer', color: 'var(--ink-700)' }}>Huỷ</button>
-                <button onClick={() => { onRemove(); }} style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, padding: '9px 20px', borderRadius: 999, background: 'var(--danger-500)', border: 'none', cursor: 'pointer', color: '#fff' }}>Xác nhận xóa</button>
-              </div>
-            </div>
+            <RemoveVendorConfirm name={vendor.name} onCancel={() => setConfirmDelete(false)} onConfirm={onRemove} />
           ) : (
             <>
               {/* Nhờ Tơ Hồng kết nối (ẩn với viewer; hiện trạng thái khi đã gửi) */}
@@ -305,15 +312,22 @@ function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, 
   );
 }
 
-/* T-174: lần tự lưu dự toán lỗi → báo ngay cạnh số chưa lưu, còn tới khi một lần ghi thành công. */
+/* T-174: lần tự lưu dự toán lỗi → báo ngay cạnh số chưa lưu, còn tới khi một lần ghi thành công.
+ * T-317: cùng câu báo cho huỷ chốt / bỏ vendor ghi lỗi; "Đóng" chỉ khi không còn số sửa tay chưa lưu. */
 function SaveErrorBanner({ bud }) {
-  if (!bud.saveError) return null;
+  const vendorCtx = useVendorCtx();
+  const vendorFailed = (vendorCtx?.failedCount || 0) > 0;
+  if (!bud.saveError && !vendorFailed) return null;
   return (
     <div role="alert" style={{ margin: '8px 16px', padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--son-50)',
       display: 'flex', alignItems: 'center', gap: 10, fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--ink-900)' }}>
       <span style={{ flex: 1, minWidth: 0 }}>Chưa lưu được dự toán</span>
-      <button type="button" onClick={bud.retrySave}
+      <button type="button" onClick={() => { bud.retrySave(); vendorCtx?.retryFailed(); }}
         style={{ flexShrink: 0, border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 700, color: 'var(--son-600)' }}>Thử lại</button>
+      {!bud.saveError && (
+        <button type="button" onClick={vendorCtx.dismissFailed}
+          style={{ flexShrink: 0, border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, color: 'var(--ink-500)' }}>Đóng</button>
+      )}
     </div>
   );
 }
@@ -323,6 +337,7 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
   const [selectedVendorId, setSelectedVendorId] = useState(null);
   useHistoryLayer(!!selectedVendorId, () => setSelectedVendorId(null));
   const [flowOpen, setFlowOpen] = useState(false);
+  const [askRemoveId, setAskRemoveId] = useState(null); // thẻ đang hỏi "Bỏ … khỏi danh sách?"
   const flowBtnRef = useRef(null);
   const { ensureVendorInfo, vendorInfoFor } = useConnect();
   const isVendorCat = VENDOR_CATEGORIES.some(vc => vc.id === cat.id);
@@ -446,7 +461,8 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
                 const diff = spend - allocated;
                 const info = vendorInfoFor(vendor.id);
                 return (
-                  <div key={vendor.id} style={{ background: 'var(--card)', border: '1px solid var(--line-100)', borderRadius: 'var(--r-md)', display: 'flex', alignItems: 'center' }}>
+                  <div key={vendor.id} style={{ background: 'var(--card)', border: '1px solid var(--line-100)', borderRadius: 'var(--r-md)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center' }}>
                     {/* DETAIL_ZONE */}
                     <button
                       onClick={() => setSelectedVendorId(vendor.id)}
@@ -488,10 +504,17 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
                         }}>
                         Chốt
                       </button>
-                      <button onClick={() => vendorCtx.unsaveVendor(cat.id, vendor.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'flex' }}>
+                      <button onClick={() => setAskRemoveId(vendor.id)} aria-label={`Bỏ ${vendor.name}`} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'flex' }}>
                         <Icon name="x" size={14} color="var(--ink-400)" />
                       </button>
                     </div>
+                  </div>
+                  {askRemoveId === vendor.id && (
+                    <div style={{ padding: '10px 12px 12px', borderTop: '1px solid var(--line-100)' }}>
+                      <RemoveVendorConfirm name={vendor.name} onCancel={() => setAskRemoveId(null)}
+                        onConfirm={() => { setAskRemoveId(null); vendorCtx.unsaveVendor(cat.id, vendor.id); }} />
+                    </div>
+                  )}
                   </div>
                 );
               })}
