@@ -43,7 +43,7 @@ const applyCats = (prev, list) => list.map((c) => {
 });
 const applyPatches = (doc, patches) => patches.reduce((d, p) => mergeBudget(d, p.before, p.after), doc);
 
-export function useBudget(coupleId = null, initial = [], refreshKey = 0) {
+export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGuests = null) {
   const queue = budgetQueue(coupleId);
   const [cats, setCatsState] = useState(initial.map((c) => ({ ...c })));
   const [meta, setMeta] = useState({
@@ -69,6 +69,18 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0) {
   const flushedRef = useRef(null); // bản trên màn tại lần đưa vào hàng gần nhất: khác bản đang hiện = phần chưa đưa vào hàng
   const timerOn = useRef(false);   // đang chờ gộp 800ms
   const unregister = useRef(null);
+
+  // T-319: số khách vừa lưu vào hồ sơ (máy chủ đã ghi cả bảng): cập nhật màn và nền ngay, để lần tự lưu sau không ghi đè số cũ.
+  const [seenSaved, setSeenSaved] = useState(savedGuests);
+  if (seenSaved !== savedGuests) {
+    setSeenSaved(savedGuests);
+    if (savedGuests) setMeta((m) => ({ ...m, guests: savedGuests.n }));
+  }
+  useEffect(() => {
+    if (!savedGuests) return;
+    metaRef.current = { ...metaRef.current, guests: savedGuests.n };
+    if (flushedRef.current) flushedRef.current = { ...flushedRef.current, guests: savedGuests.n };
+  }, [savedGuests]);
 
   const screen = () => toPayload(catsRef.current, metaRef.current);
   const setCats = (next) => { catsRef.current = next; setCatsState(next); };

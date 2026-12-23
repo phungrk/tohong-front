@@ -35,10 +35,10 @@ function revertCat(cur, before, after, removeIds) {
   return { shortlisted: list, confirmed };
 }
 
-/* Làm lại thao tác đã trả lại ("Thử lại"). */
-function redoCat(cur, before, after) {
+/* Làm lại thao tác đã trả lại ("Thử lại"). Huỷ/bỏ X chỉ gỡ trạng thái chốt của chính X. */
+function redoCat(cur, before, after, removeIds) {
   const removed = before.shortlisted.filter((v) => !after.shortlisted.some((x) => x.id === v.id)).map((v) => v.id);
-  return { shortlisted: cur.shortlisted.filter((v) => !removed.includes(v.id)), confirmed: after.confirmed };
+  return { shortlisted: cur.shortlisted.filter((v) => !removed.includes(v.id)), confirmed: cur.confirmed && !removeIds.includes(cur.confirmed.id) ? cur.confirmed : after.confirmed };
 }
 
 // confirmedAmount (quy đổi giá venue theo bàn → tổng chi phí) nằm ở ../journey.js
@@ -55,7 +55,7 @@ function loadSaved(coupleId) {
   } catch { return {}; }
 }
 
-export function VendorProvider({ coupleId, onBudgetSync, children }) {
+export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, children }) {
   const [saved, setSavedState] = useState({});
   const savedRef = useRef(saved); // bản mới nhất, cập nhật đồng bộ
   const setSaved = (next) => {
@@ -90,6 +90,13 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
     }).catch(() => {}).finally(() => setBudgetReady(true));
   }, [coupleId]);
 
+  // T-319: số khách vừa sửa ở tab Khách mời dùng ngay, không cần tải lại.
+  const [seenSaved, setSeenSaved] = useState(savedGuests);
+  if (seenSaved !== savedGuests) {
+    setSeenSaved(savedGuests);
+    if (savedGuests) setGuests(savedGuests.n);
+  }
+
   // Persist whenever saved or coupleId changes
   useEffect(() => {
     if (!coupleId) return;
@@ -97,12 +104,14 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
   }, [saved, coupleId]);
 
   // Một lần ghi của hàng chung: GET budget → sửa khoản vendor của một hạng mục → PUT. Lỗi thì ném ra.
-  const writeBudgetItem = async (budgetCatId, { removeIds, add }) => {
+  const writeBudgetItem = async (budgetCatId, { removeIds, add, after }) => {
     const data = await api.getBudget(coupleId);
     if (!data) return null;
     const categories = (data.categories || []).map((cat) => {
       if (cat.id !== budgetCatId) return cat;
-      let items = (cat.items || []).filter((it) => !removeIds.some((id) => it.id === `vendor_${id}`));
+      // "Chốt" thay khoản vendor đang có, kể cả khoản còn lại do lần đổi trước ghi không được.
+      const drop = add ? [...removeIds, ...after.shortlisted.map((v) => v.id)] : removeIds;
+      let items = (cat.items || []).filter((it) => !drop.some((id) => it.id === `vendor_${id}`));
       if (add) {
         items = items.filter((it) => it.id !== `vendor_${add.id}`);
         items = [...items, {
@@ -129,10 +138,11 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
     queue.flush(); // sửa trên màn đang chờ gộp được bấm trước thì ghi trước
     pendingRef.current.set(op.catId, op);
     const key = (id) => `${op.catId}/vendor_${id}`;
+    let written = null;
     queue.push({
       hides: (op.add ? op.carried : op.removeIds).map(key),
       shows: op.add ? key(op.add.id) : undefined,
-      run: () => writeBudgetItem(op.catId, op),
+      run: async () => (written = await writeBudgetItem(op.catId, op)),
       done: (ok) => {
         if (ok) syncRef.current?.();
         const latest = pendingRef.current.get(op.catId);
@@ -141,7 +151,17 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
           return;
         }
         pendingRef.current.delete(op.catId);
-        if (ok) failedRef.current.delete(op.catId);
+        if (ok) {
+          failedRef.current.delete(op.catId);
+          // T-337: huỷ/bỏ B ghi được nhưng lần "Chốt" B trước đó lỗi: khoản A còn thì A vẫn là vendor đã chốt.
+          const prev = op.before.confirmed;
+          const kept = !op.add && prev && !op.removeIds.includes(prev.id)
+            && written?.categories.find((c) => c.id === op.catId)?.items.some((it) => it.id === `vendor_${prev.id}`);
+          const cur = savedRef.current[op.catId];
+          if (kept && cur && !cur.confirmed) {
+            setSaved((s) => ({ ...s, [op.catId]: { ...cur, confirmed: cur.shortlisted.find((v) => v.id === prev.id) || null } }));
+          }
+        }
         else if (!op.add) { // huỷ chốt / bỏ vendor đang chốt lỗi: trả màn về bản máy chủ đang lưu
           setSaved((prev) => ({ ...prev, [op.catId]: revertCat(prev[op.catId] || EMPTY_CAT, op.before, op.after, op.removeIds) }));
           failedRef.current.set(op.catId, { ...op, retrying: false });
@@ -157,10 +177,13 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
     failedRef.current.delete(catId);
     countFailed();
     const prior = pendingRef.current.get(catId); // thao tác trước còn chờ: kết quả của nó chưa chắc, thao tác này gánh cả phần gỡ
-    const carried = (prior?.removeIds || []).filter((id) => id !== add?.id);
-    const removeIds = [...new Set([...carried, ...(removeId && removeId !== add?.id ? [removeId] : [])])];
+    // T-337: drops = khoản cặp đôi tự huỷ/bỏ. Khoản mà một lần "Chốt" đang chờ định thay (A) không đi theo lần huỷ/bỏ B.
+    const unlisted = (prior?.removeIds || []).filter((id) => !after.shortlisted.some((v) => v.id === id));
+    const drops = [...new Set([...(prior?.drops || []), ...unlisted, ...(!add && removeId ? [removeId] : [])])].filter((id) => id !== add?.id);
+    const carried = add ? (prior?.removeIds || []).filter((id) => id !== add.id) : drops;
+    const removeIds = add ? [...new Set([...carried, ...drops, ...(removeId && removeId !== add.id ? [removeId] : [])])] : drops;
     if (!add && !removeIds.length) return;
-    pushVendorOp({ catId, seq: ++seqRef.current, removeIds, carried, add, before: prior?.before || before, after });
+    pushVendorOp({ catId, seq: ++seqRef.current, removeIds, carried, drops, add, before: prior?.before || before, after });
   };
 
   // "Thử lại": làm lại mọi thao tác lỗi đang báo, theo thứ tự bấm. Câu báo còn tới khi ghi được.
@@ -169,7 +192,7 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
       if (op.retrying) return;
       op.retrying = true;
       const before = savedRef.current[op.catId] || EMPTY_CAT;
-      const after = redoCat(before, op.before, op.after);
+      const after = redoCat(before, op.before, op.after, op.removeIds);
       setSaved((prev) => ({ ...prev, [op.catId]: after }));
       pushVendorOp({ ...op, seq: ++seqRef.current, carried: [], before, after });
     });

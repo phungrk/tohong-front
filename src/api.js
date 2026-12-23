@@ -176,7 +176,9 @@ export const api = {
 
   // ── Budget ─────────────────────────────────────────────────────────────────
   getBudget: (coupleId) => reqOrNull('GET', `/api/couples/${coupleId}/budget`),
-  putBudget: (coupleId, body) => req('PUT', `/api/couples/${coupleId}/budget`, body),
+  // T-319: lần ghi ngân sách không mang số khách. Số khách chỉ ghi qua hồ sơ (onboarding, tab Khách mời); nếu gửi kèm, một lần ghi tới muộn
+  // hay một màn cũ sẽ được máy chủ coi là đổi số khách và đè số mới. Thiếu `guests` thì máy chủ đọc số khách từ hồ sơ.
+  putBudget: (coupleId, body) => req('PUT', `/api/couples/${coupleId}/budget`, { ...body, guests: undefined }),
 
   // ── Timeline ───────────────────────────────────────────────────────────────
   getTimeline: (coupleId) => reqOrNull('GET', `/api/couples/${coupleId}/timeline`),
@@ -312,7 +314,7 @@ export const api = {
     req('DELETE', `/api/admin/vendors/${encodeURIComponent(id)}/override`, { expected_version: expectedVersion }),
 
   /**
-   * Stream chat (SSE). handlers: { onConversation, onChunk, onMeta, onIntent, onAction, onDone, onError }
+   * Stream chat (SSE). handlers: { onAccepted, onConversation, onChunk, onMeta, onIntent, onAction, onDone, onError }
    * Trả về Promise resolve khi stream kết thúc.
    */
   async streamChat(coupleId, { conversationId, message, context }, handlers = {}) {
@@ -328,6 +330,7 @@ export const api = {
       err.status = res.status;
       throw err;
     }
+    handlers.onAccepted?.(); // server đã nhận tin (T-315)
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

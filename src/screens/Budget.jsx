@@ -612,8 +612,9 @@ export function ScreenBudget({
   onCatMissing = () => {},
   onOpenVendorChat = () => {},
   refreshKey = 0,
+  savedGuests = null,
 }) {
-  const bud = useBudget(coupleId, [], refreshKey);
+  const bud = useBudget(coupleId, [], refreshKey, savedGuests);
   // Đang chờ = còn chờ /api/me, hoặc đã có coupleId mà ngân sách chưa có phản hồi (404 tính là đã có phản hồi: trạng thái rỗng như cũ). Tải lại khi còn dữ liệu thì phase vẫn 'ready' nên không chèn skeleton (T-061).
   const failed = me.status !== 'error' && !!coupleId && bud.phase === 'error';
   const waiting = me.status !== 'error' && !failed && (me.status === 'loading' || (!!coupleId && bud.phase === 'loading'));

@@ -11,7 +11,7 @@ import { track } from '../analytics.js';
 import { InviteSheet } from './InviteSheet.jsx';
 import { useVendorCtx, VENDOR_CATEGORIES } from './VendorCtx.jsx';
 import { whenSaved } from '../pendingWrites.js';
-import { daysUntilVN } from '../coupleView.js';
+import { daysUntilVN, todayVN, isPastDay } from '../coupleView.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -34,7 +34,7 @@ function fmtDate(iso) {
   return `${d.padStart(2, '0')}.${m.padStart(2, '0')}.${y}`;
 }
 
-function DBCountdown({ data, onDateSave }) {
+function DBCountdown({ data, onDateSave, pastNote = null }) {
   const [editing, setEditing] = useState(false);
   useHistoryLayer(editing, () => setEditing(false));
   const [saving, setSaving] = useState(false);
@@ -46,8 +46,8 @@ function DBCountdown({ data, onDateSave }) {
       const [y, m, d] = data.dateRaw.split('-').map(Number);
       return [y, m, d];
     }
-    const today = new Date();
-    return [today.getFullYear(), today.getMonth() + 1, today.getDate()];
+    const today = todayVN();
+    return [today.y, today.m, today.d];
   })();
 
   const handleConfirm = async (d, m, y) => {
@@ -86,6 +86,11 @@ function DBCountdown({ data, onDateSave }) {
           </div>
         </div>
       </div>
+      {pastNote && (
+        <div role="status" style={{ marginTop: 10, fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, color: 'var(--son-700)', lineHeight: 1.5 }}>
+          {pastNote}
+        </div>
+      )}
       <div style={{ marginTop: 14 }}>
         <div style={{ height: 5, borderRadius: 999, background: 'var(--son-100)', overflow: 'hidden', marginBottom: 5 }}>
           <div style={{ height: '100%', width: pct + '%', background: 'var(--son-400)', borderRadius: 999, transition: 'width .4s ease' }} />
@@ -194,7 +199,7 @@ function budgetStatus(T, M) {
   return T > M ? `Vượt ${fmtTr(T - M)}tr` : `Còn ${fmtTr(M - T)}tr`;
 }
 
-export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, active = true, onCoupleLoaded, onProfileChanged, navigate = () => {}, onMenuOpen, onOpenAI = () => {} }) {
+export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, active = true, savedGuests = null, onCoupleLoaded, onProfileChanged, navigate = () => {}, onMenuOpen, onOpenAI = () => {} }) {
   const [data, setData] = useState(EMPTY);
   const [inviteOpen, setInviteOpen] = useState(false);
   useHistoryLayer(inviteOpen, () => setInviteOpen(false));
@@ -245,7 +250,8 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
       .catch(() => { if (!cancelled && hadData.current !== coupleId) setFailed(true); })
       .finally(() => { if (!cancelled) setLoaded(true); });
     return () => { cancelled = true; };
-  }, [coupleId, tries, active]); // eslint-disable-line react-hooks/exhaustive-deps
+    // savedGuests: số khách lưu xong sau khi Trang chủ đã tải (máy chủ chậm) thì tải lại, không giữ số cũ (T-319 H6).
+  }, [coupleId, tries, active, savedGuests]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDateSave = useCallback(async (iso) => {
     // Optimistic update
@@ -274,6 +280,12 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
   // Đếm ngược theo lịch giờ Việt Nam từ ngày cưới của hồ sơ (không theo múi giờ thiết bị)
   const daysLeft = data.dateRaw ? daysUntilVN(data.dateRaw) : null;
   const countdown = { ...data, daysLeft, totalDays: daysLeft == null ? 0 : 365, doneDays: daysLeft == null ? 0 : Math.max(0, 365 - daysLeft) };
+  // T-319 H3: chỉ chủ hồ sơ sửa ngày (khớp máy chủ); ngày đã lưu đã qua thì mọi vai trò được nhắc, app không tự đổi.
+  const isOwner = role === 'owner';
+  const past = !!data.dateRaw && isPastDay(...data.dateRaw.split('-').map(Number));
+  const pastNote = !past ? null : isOwner
+    ? 'Ngày cưới đã qua. Chạm vào ngày để đổi nếu chưa đúng.'
+    : 'Ngày cưới đã qua. Chủ hồ sơ có thể đổi ngày cưới.';
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--paper)' }}>
@@ -306,7 +318,7 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
       : waiting ? (showSk ? <DBSkeleton /> : <SkelHold style={{ flex: 1 }} />) : (
       /* scrollable content */
       <div style={{ flex: '1 0 auto', padding: '14px 16px 8px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <DBCountdown data={countdown} onDateSave={coupleId ? handleDateSave : null} />
+        <DBCountdown data={countdown} onDateSave={coupleId && isOwner ? handleDateSave : null} pastNote={pastNote} />
 
         {/* summary grid */}
         <div>
