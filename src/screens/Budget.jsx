@@ -318,14 +318,26 @@ function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, 
 function SaveErrorBanner({ bud }) {
   const vendorCtx = useVendorCtx();
   const failedOps = vendorCtx?.failedOps || [];
+  /* Phần đầu dính cao thêm theo số dòng lỗi: chừa đúng chừng đó khi cuộn tới một nút/ô, để khung không che nó. */
+  const [el, setEl] = useState(null);
+  useEffect(() => {
+    const stick = el?.parentElement;
+    if (!stick) return;
+    // Khung cuộn tuỳ bố cục (cả trang, hoặc một khung cha): đặt cho mọi nơi có thể cuộn.
+    const scrollers = [document.documentElement];
+    for (let p = stick.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) scrollers.push(p);
+    const pad = (v) => scrollers.forEach((p) => { p.style.scrollPaddingTop = v; });
+    const ro = new ResizeObserver(() => pad(`${stick.offsetHeight}px`));
+    ro.observe(stick);
+    return () => { ro.disconnect(); pad(''); };
+  }, [el]);
   if (!bud.saveError && !failedOps.length) return null;
   return (
-    <div role="alert" style={{ margin: '8px 16px', padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--son-50)',
-      display: 'flex', alignItems: 'center', gap: 10, fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--ink-900)' }}>
-      <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-        {failedOps.filter((op) => op.add).map((op) => <div key={op.catId}>Chưa chốt được {op.add.name}</div>)}
-        <div>Chưa lưu được dự toán</div>
-      </div>
+    <div ref={setEl} role="alert" style={{ margin: '8px 16px', padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--son-50)',
+      display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 2, fontFamily: 'var(--font-ui)', fontSize: 13, lineHeight: 1.35, color: 'var(--ink-900)' }}>
+      {/* Tên vendor chiếm cả bề ngang, nút nằm cùng hàng câu cuối: khung thấp, không che hạng mục khác ở màn hẹp. */}
+      {failedOps.filter((op) => op.add).map((op) => <div key={op.catId} style={{ flexBasis: '100%', minWidth: 0, overflowWrap: 'anywhere' }}>Chưa chốt được {op.add.name}</div>)}
+      <span style={{ flex: 1, minWidth: 0 }}>Chưa lưu được dự toán</span>
       <button type="button" onClick={() => { bud.retrySave(); vendorCtx?.retryFailed(); }}
         style={{ flexShrink: 0, border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 700, color: 'var(--son-600)' }}>Thử lại</button>
       {!bud.saveError && (
