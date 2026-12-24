@@ -54,6 +54,7 @@ function adaptVendor(bv, catId) {
     why: bv.match?.whyThisVendor || '',
     // T-167: dòng phép so ngân sách nguyên văn từ back (front không tự tính); back cũ không có trường => rỗng, không hiện gì.
     budgetBasisText: typeof bv.match?.budgetBasis?.text === 'string' ? bv.match.budgetBasis.text : '',
+    over: bv.match?.overBudget === true,        // T-312: back báo đầu thấp của giá vượt dự toán hạng mục (front không tự tính)
     includes: bv.tags || [],
     breakdown: {
       budget: Math.round((bk.budget ?? 0.5) * 100),
@@ -105,6 +106,16 @@ function MatchBadge({ pct }) {
       color, background: 'var(--card)', border: `1.5px solid ${color}`,
       borderRadius: 999, padding: '2px 8px', flexShrink: 0 }}>
       {pct}%
+    </span>
+  );
+}
+
+/* T-312: vendor vượt dự toán không mang điểm % hay nhãn "phù hợp". */
+function OverBudgetBadge() {
+  return (
+    <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, lineHeight: 1.3, color: 'var(--ink-500)',
+      background: 'var(--card)', border: '1.5px solid var(--line-200)', borderRadius: 999, padding: '2px 8px', flexShrink: 0 }}>
+      Vượt dự toán
     </span>
   );
 }
@@ -234,6 +245,7 @@ export function VMatchChatCard({ catId, sig }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(false);
   const [whyThoseVendors, setWhyThoseVendors] = useState('');
+  const [noFit, setNoFit] = useState(null);      // T-312: { budgetTr, minPriceTr } khi mọi vendor của cả hạng mục đều vượt dự toán
   const [phase, setPhase] = useState('loading');  // loading → cards
   const loadedRef = useRef(false);   // đã từng có danh sách
   const countRef = useRef(0);        // số hàng đang có
@@ -264,6 +276,7 @@ export function VMatchChatCard({ catId, sig }) {
         setVendors(list);
         setTotal(res?.total ?? list.length);
         setWhyThoseVendors(res?.whyThoseVendors || '');
+        setNoFit(res?.noFit || null);
         setError(false);
         setPhase('cards');
       })
@@ -308,6 +321,7 @@ export function VMatchChatCard({ catId, sig }) {
   const showCards = phase === 'cards';
   const hasMore = vendors !== null && vendors.length < total;
   const visibleVendors = vendors ? (expanded ? vendors : vendors.slice(0, 5)) : [];
+  const bestIdx = visibleVendors.findIndex((v) => !v.over); // dải "PHÙ HỢP NHẤT": nơi không vượt đầu tiên
   const showExpandBtn = showCards && !moreBlocked && vendors !== null && !expanded && (hasMore || vendors.length > 5);
   const showCollapseBtn = showCards && expanded;
 
@@ -331,7 +345,7 @@ export function VMatchChatCard({ catId, sig }) {
       <SaveFlash visible={!!flash} name={flash} />
       <CardShell gold>
         <CardHead icon={cat.icon}
-          kicker={vendors ? 'Gợi ý phù hợp' : 'Tơ Hồng đang tìm…'}
+          kicker={noFit ? 'Để tham khảo' : vendors ? 'Gợi ý phù hợp' : 'Tơ Hồng đang tìm…'}
           title={cat.name} />
         {sigLabel(sig) && (
           <div style={{ padding: '0 14px 4px', fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-500)' }}>{sigLabel(sig)}</div>
@@ -368,6 +382,13 @@ export function VMatchChatCard({ catId, sig }) {
           <CardNote icon="search-x">Chưa tìm thấy vendor phù hợp cho danh mục này.</CardNote>
         )}
 
+        {noFit && showCards && (
+          <div style={{ padding: '6px 14px 4px', fontFamily: 'var(--font-body)', fontSize: 14, lineHeight: 1.5, color: 'var(--ink-900)' }}>
+            <div>Chưa tìm thấy vendor phù hợp với dự toán {fmtTr(noFit.budgetTr)}tr cho hạng mục này.</div>
+            <div>Giá thấp nhất hiện có từ {fmtTr(noFit.minPriceTr)}tr. Bạn thử tăng dự toán hạng mục lên ít nhất {fmtTr(noFit.minPriceTr)}tr.</div>
+          </div>
+        )}
+
         {/* whyThoseVendors is shown below the list now (moved out of the list) */}
 
         {visibleVendors.length > 0 && showCards && (
@@ -400,7 +421,7 @@ export function VMatchChatCard({ catId, sig }) {
                         <Icon name="heart" size={15} color={isSaved ? '#fff' : 'var(--ink-500)'}
                           fill={isSaved ? '#fff' : 'none'} sw={isSaved ? 2.5 : 1.9} />
                       </button>
-                      {rank === 1 && (
+                      {i === bestIdx && (
                         <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: 'var(--son-500)',
                           color: '#fff', fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textAlign: 'center',
                           padding: '3px 0', fontFamily: 'var(--font-ui)' }}>
@@ -416,11 +437,13 @@ export function VMatchChatCard({ catId, sig }) {
                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</div>
                       {/* match pill + nhãn định tính */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
+                        {v.over ? <OverBudgetBadge /> : (<>
                         <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: '#fff',
                           background: mc, borderRadius: 6, padding: '2px 6px' }}>{v.match}%</span>
                         <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: mc }}>
                           {vMatchLabel(v.match)}
                         </span>
+                        </>)}
                       </div>
                       {/* sao + điểm + (review) */}
                       {v.rating > 0 && (
@@ -466,7 +489,7 @@ export function VMatchChatCard({ catId, sig }) {
         )}
 
         {/* moved intro: show whyThoseVendors under the vendor list */}
-        {whyThoseVendors && vendors?.length > 0 && (
+        {whyThoseVendors && !noFit && vendors?.length > 0 && (
           <Typewriter text={whyThoseVendors} borderBottom={false}
             onDone={() => { /* no-op: already showing cards */ }} />
         )}
@@ -551,7 +574,7 @@ function VReviewsBlock({ vendor }) {
 export function VDetailChatCard({ catId, vendor: vendor0 }) {
   const { coupleId, saved, saveVendor, getCatBudget, guests, budgetReady } = useVendorCtx();
   // T-182 (spec T-179 H4): mỗi thẻ chi tiết MỚI chấm theo số đã lưu tại lúc mở (phản hồi chi tiết mang cả điểm), không theo số của danh sách chứa hàng đã bấm; rồi đóng băng.
-  const [live, setLive] = useState(null);           // { match, breakdown, reasons, budgetBasisText } hoặc { none: true } (2xx không có điểm)
+  const [live, setLive] = useState(null);           // { match, over, breakdown, reasons, budgetBasisText } hoặc { none: true } (2xx không có điểm)
   const [failed, setFailed] = useState(false);
   const [retryN, setRetryN] = useState(0);
   const stale = !vendor0 || !coupleId ? null : live ? (live.none ? 'none' : null) : failed ? 'error' : 'updating';
@@ -559,7 +582,7 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
   const showSkel = useShowAfter(skelWait, 150);
   const vendor = useMemo(() => {
     if (!vendor0 || !live || live.none) return vendor0;
-    return withFields(vendor0, { match: live.match, breakdown: live.breakdown, reasons: live.reasons, budgetBasisText: live.budgetBasisText });
+    return withFields(vendor0, { match: live.match, over: live.over, breakdown: live.breakdown, reasons: live.reasons, budgetBasisText: live.budgetBasisText });
   }, [vendor0, live]);
   const aiSeenRef = useRef(false);
   const { pushUser, pushAI } = useChatActions();
@@ -609,13 +632,14 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
         }
         if (!res?.match) { setLive({ none: true }); return; } // 2xx mà không có điểm: "Chưa có điểm cho vendor này", không kẹt lỗi
         const a = adaptVendor({ ...(res.vendor || {}), id: vendor.id, match: res.match }, catId);
-        setLive({ match: a.match, breakdown: a.breakdown, reasons: a.reasons, budgetBasisText: a.budgetBasisText });
+        setLive({ match: a.match, over: a.over, breakdown: a.breakdown, reasons: a.reasons, budgetBasisText: a.budgetBasisText });
       })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
   }, [vendor?.id, coupleId, retryN]);
 
   if (!cat || !vendor) return null;
+  const over = !stale && vendor.over; // T-312: trước khi phản hồi điểm về thì không nói gì về vượt dự toán
 
   const gallery = galleryOf(vendor); // chỉ ảnh tải được; hết ảnh thì 1 ảnh mặc định (không chấm chuyển ảnh)
   const galShow = Math.min(galIdx, gallery.length - 1);
@@ -629,7 +653,7 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
 
   const onCompare = () => {
     pushUser(`So sánh ${vendor.name} với vendor khác`);
-    pushAI(VPickerMultiChatCard, { catId, anchor: live?.none ? withFields(vendor, { noScore: true, match: 0, reasons: [], budgetBasisText: '' }) : vendor });
+    pushAI(VPickerMultiChatCard, { catId, anchor: live?.none ? withFields(vendor, { noScore: true, match: 0, over: false, reasons: [], budgetBasisText: '' }) : vendor });
   };
 
   return (
@@ -697,7 +721,7 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
         <Wrap style={{ padding: '11px 14px', background: 'var(--kim-50)', borderBottom: '1px solid var(--kim-100)' }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--kim-700)', textTransform: 'uppercase',
             letterSpacing: '0.07em', marginBottom: 9, fontFamily: 'var(--font-ui)', display: skelWait ? 'flex' : undefined, alignItems: 'center', gap: 8, minHeight: 15 }}>
-            {stale ? 'Phân tích AI' : `Phân tích AI · ${vendor.match}% phù hợp`}
+            {stale ? 'Phân tích AI' : over ? 'Phân tích AI · Vượt dự toán' : `Phân tích AI · ${vendor.match}% phù hợp`}
             {skelWait && <Bar h={11} w={92} style={hid} />}
           </div>
           {stale && !skelWait && <div style={{ marginBottom: 7 }}><ScoreStaleNote stale={stale} bare onRetry={() => { setFailed(false); setRetryN((n) => n + 1); }} /></div>}
@@ -744,7 +768,7 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
                 <Bar h={13} w="64%" mt={6} style={hid} />
               </div>
             </div>
-          ) : why && (
+          ) : why && !over && (
             <div style={{ display: 'flex', gap: 8, marginTop: 9, padding: '8px 10px', background: 'var(--card)',
               border: '1px solid var(--kim-100)', borderRadius: 'var(--r-md)' }}>
               <Avatar size={20} />
@@ -924,7 +948,7 @@ export function VPickerMultiChatCard({ catId, anchor }) {
                   {v.spec && <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)' }}>· {v.spec}</span>}
                 </div>
               </div>
-              <MatchBadge pct={v.match} />
+              {v.over ? <OverBudgetBadge /> : <MatchBadge pct={v.match} />}
               <span style={{ width: 20, height: 20, borderRadius: 6, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
                 background: on ? 'var(--son-500)' : 'var(--card)', border: on ? 'none' : '1.5px solid var(--line-300,#D8CFC4)' }}>
                 {on && <Icon name="check" size={12} color="#fff" sw={3} />}
@@ -961,15 +985,15 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
   const { coupleId, saved, saveVendor } = useVendorCtx();
   const [flash, setFlash] = useState(null);
   // T-182 (spec T-179 H4, T-171 H8): lúc tạo, bảng chấm TẤT CẢ vendor theo số đã lưu bằng MỘT lần gọi match?ids= (không gọi chi tiết từng vendor: mỗi lần sinh câu AI tốn LLM), rồi đóng băng.
-  const [liveMap, setLiveMap] = useState(null);     // null = đang lấy; id -> { match, breakdown, reasons, budgetBasisText } hoặc { none: true }
+  const [liveMap, setLiveMap] = useState(null);     // null = đang lấy; id -> { match, over, breakdown, reasons, budgetBasisText } hoặc { none: true }
   const [failed, setFailed] = useState(false);
   const [retryN, setRetryN] = useState(0);
   const stale = !coupleId ? null : liveMap ? null : failed ? 'error' : 'updating';
   const vendors = useMemo(() => vendors0.map((v) => {
     const l = liveMap?.[v.id];
     if (!l) return v;
-    if (l.none) return withFields(v, { noScore: true, match: 0, reasons: [], budgetBasisText: '' }); // vendor không có điểm: hiện "—", không là lỗi
-    return withFields(v, { noScore: false, match: l.match, breakdown: l.breakdown, reasons: l.reasons, budgetBasisText: l.budgetBasisText });
+    if (l.none) return withFields(v, { noScore: true, match: 0, over: false, reasons: [], budgetBasisText: '' }); // vendor không có điểm: hiện "—", không là lỗi
+    return withFields(v, { noScore: false, match: l.match, over: l.over, breakdown: l.breakdown, reasons: l.reasons, budgetBasisText: l.budgetBasisText });
   }), [vendors0, liveMap]);
   useEffect(() => {
     if (!coupleId) return undefined;
@@ -983,7 +1007,7 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
         const bv = got.get(id);
         if (!bv?.match) { next[id] = { none: true }; continue; }
         const a = adaptVendor(bv, catId);
-        next[id] = { match: a.match, breakdown: a.breakdown, reasons: a.reasons, budgetBasisText: a.budgetBasisText };
+        next[id] = { match: a.match, over: a.over, breakdown: a.breakdown, reasons: a.reasons, budgetBasisText: a.budgetBasisText };
       }
       setLiveMap(next);
     }).catch(() => { if (alive) setFailed(true); });
@@ -1015,10 +1039,12 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
 
   const scoreOf = (v) => v.match;
   const bestMask = (fn, dir = 'max') => {
-    const vals = vendors.map((v) => (v.noScore && fn === scoreOf ? -1 : fn(v)));
+    // T-312: ô điểm của vendor vượt dự toán (hay không có điểm) không bao giờ mang dấu cao nhất.
+    const vals = vendors.map((v) => (fn === scoreOf && (v.noScore || v.over) ? -1 : fn(v)));
     const target = dir === 'min' ? Math.min(...vals) : Math.max(...vals);
-    return vendors.map((_, i) => vals[i] === target);
+    return vendors.map((_, i) => vals[i] === target && !(fn === scoreOf && vals[i] === -1));
   };
+  const allOver = !stale && vendors.every((v) => v.over);
   const noWin = vendors.map(() => false);
   const rows = [
     { label: 'Giá', val: (v) => (
@@ -1026,15 +1052,16 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
           <span>{vendorPriceText(v)}</span>
         </span>
       ), win: bestMask((v) => v.priceTotal, 'min') },
-    ...(stale ? [] : [{ label: 'Phù hợp', val: (v) => (v.noScore ? '—' : `${v.match}%`), win: bestMask(scoreOf, 'max') }]),
+    ...(stale || allOver ? [] : [{ label: 'Phù hợp', val: (v) => (v.noScore ? '—' : v.over ? 'Vượt dự toán' : `${v.match}%`), win: bestMask(scoreOf, 'max') }]),
     { label: 'Đánh giá', val: (v) => (v.rating > 0 ? `★${v.rating}` : '—'), win: bestMask((v) => v.rating || 0, 'max') },
     ...(vendors.every((v) => v.capacity) ? [{ label: 'Sức chứa', val: (v) => `${v.capacity} khách`, win: bestMask((v) => v.capacity, 'max') }] : []),
     { label: 'Đặc trưng', val: (v) => v.spec || '—', win: noWin, wrap: true },
   ];
 
   const LABEL_W = 70, COL_W = 86;
-  const ranked = vendors.filter((v) => !v.noScore).sort((a, b) => b.match - a.match);
-  const cheapest = vendors.reduce((m, v) => (v.priceTotal < m.priceTotal ? v : m), vendors[0]);
+  const ranked = vendors.filter((v) => !v.noScore && !v.over).sort((a, b) => b.match - a.match);
+  const fitting = vendors.filter((v) => !v.over);
+  const cheapest = fitting.reduce((m, v) => (v.priceTotal < m.priceTotal ? v : m), fitting[0]);
 
   return (
     <>
@@ -1061,7 +1088,7 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
                   <PhotoCredit credit={creditOf(v)} style={{ marginBottom: 4 }} />
                   <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: 'var(--ink-900)', lineHeight: 1.2,
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name.split(' ')[0]}</div>
-                  {!stale && !v.noScore && <span style={{ display: 'inline-block', marginTop: 3 }}><MatchBadge pct={v.match} /></span>}
+                  {!stale && !v.noScore && <span style={{ display: 'inline-block', marginTop: 3 }}>{v.over ? <OverBudgetBadge /> : <MatchBadge pct={v.match} />}</span>}
                 </div>
               ))}
             </div>
