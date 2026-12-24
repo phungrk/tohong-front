@@ -315,14 +315,30 @@ function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, 
 }
 
 /* T-174: lần tự lưu dự toán lỗi → báo ngay cạnh số chưa lưu, còn tới khi một lần ghi thành công.
- * T-317: cùng câu báo cho huỷ chốt / bỏ vendor ghi lỗi; "Đóng" chỉ khi không còn số sửa tay chưa lưu. */
+ * T-317: cùng câu báo cho huỷ chốt / bỏ vendor ghi lỗi; "Đóng" chỉ khi không còn số sửa tay chưa lưu.
+ * T-334: lần "Chốt" ghi lỗi thêm một dòng nêu tên vendor. Khung nằm trong phần đầu dính của màn để cuộn tới đâu cũng thấy. */
 function SaveErrorBanner({ bud }) {
   const vendorCtx = useVendorCtx();
-  const vendorFailed = (vendorCtx?.failedCount || 0) > 0;
-  if (!bud.saveError && !vendorFailed) return null;
+  const failedOps = vendorCtx?.failedOps || [];
+  /* Phần đầu dính cao thêm theo số dòng lỗi: chừa đúng chừng đó khi cuộn tới một nút/ô, để khung không che nó. */
+  const [el, setEl] = useState(null);
+  useEffect(() => {
+    const stick = el?.parentElement;
+    if (!stick) return;
+    // Khung cuộn tuỳ bố cục (cả trang, hoặc một khung cha): đặt cho mọi nơi có thể cuộn.
+    const scrollers = [document.documentElement];
+    for (let p = stick.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) scrollers.push(p);
+    const pad = (v) => scrollers.forEach((p) => { p.style.scrollPaddingTop = v; });
+    const ro = new ResizeObserver(() => pad(`${stick.offsetHeight}px`));
+    ro.observe(stick);
+    return () => { ro.disconnect(); pad(''); };
+  }, [el]);
+  if (!bud.saveError && !failedOps.length) return null;
   return (
-    <div role="alert" style={{ margin: '8px 16px', padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--son-50)',
-      display: 'flex', alignItems: 'center', gap: 10, fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--ink-900)' }}>
+    <div ref={setEl} role="alert" style={{ margin: '8px 16px', padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--son-50)',
+      display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 2, fontFamily: 'var(--font-ui)', fontSize: 13, lineHeight: 1.35, color: 'var(--ink-900)' }}>
+      {/* Tên vendor chiếm cả bề ngang, nút nằm cùng hàng câu cuối: khung thấp, không che hạng mục khác ở màn hẹp. */}
+      {failedOps.filter((op) => op.add).map((op) => <div key={op.catId} style={{ flexBasis: '100%', minWidth: 0, overflowWrap: 'anywhere' }}>Chưa chốt được {op.add.name}</div>)}
       <span style={{ flex: 1, minWidth: 0 }}>Chưa lưu được dự toán</span>
       <button type="button" onClick={() => { bud.retrySave(); vendorCtx?.retryFailed(); }}
         style={{ flexShrink: 0, border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 700, color: 'var(--son-600)' }}>Thử lại</button>
@@ -416,7 +432,8 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
   return (
     <div style={{ padding: '0 16px 32px' }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 16px 12px', margin: '0 -16px', position: 'sticky', top: 0, zIndex: 30, background: 'rgba(252,248,243,0.97)' }}>
+      <div style={{ margin: '0 -16px', position: 'sticky', top: 0, zIndex: 30, background: 'rgba(252,248,243,0.97)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 16px 12px' }}>
         <button onClick={onBack} aria-label="Quay lại" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
           <Icon name="chevron-left" size={24} color="var(--ink-700)" />
         </button>
@@ -431,6 +448,8 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
             {vendorStatus === 'confirmed' ? 'Đã chốt' : 'Đang xem'}
           </span>
         )}
+      </div>
+      <SaveErrorBanner bud={bud} />
       </div>
 
       {/* Dự toán card */}
@@ -773,7 +792,6 @@ export function ScreenBudget({
   if (openCat) {
     return (
       <div style={{ flex: 1, background: 'var(--paper)' }}>
-        <SaveErrorBanner bud={bud} />
         <BudgetCatDetail
           cat={openCat}
           bud={bud}
@@ -819,9 +837,8 @@ export function ScreenBudget({
             </div>
           </div>
         )}
+        <SaveErrorBanner bud={bud} />
       </div>
-
-      <SaveErrorBanner bud={bud} />
 
       {/* Scrollable content */}
       {me.status === 'error' || failed ? <LoadError what="ngân sách" onRetry={retry} />
