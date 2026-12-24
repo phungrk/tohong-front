@@ -6,7 +6,7 @@ import { ListRow, SectionHeader, Amount } from '../ui/ListRow.jsx';
 import { fallbackGradFor, useSavedVendorPhoto } from '../vendorImages.js';
 import { VendorIllustration } from '../vendorIllustrations.jsx';
 import { PhotoCredit } from '../ui/PhotoCredit.jsx';
-import { priceText, fmtTr, vendorPriceText } from '../ui/priceText.js';
+import { priceText, fmtTr, vendorPriceText, savedPriceBasis } from '../ui/priceText.js';
 import { useConnect } from './connectContext.js';
 
 /* ── VVendorRow ─────────────────────────────────────────────── */
@@ -39,7 +39,7 @@ function VVendorRow({ catId, vendor }) {
         </div>}
         title={<><PhotoCredit credit={photo.credit} style={{ fontStyle: 'normal' }} />{vendor.name}</>}
         sub={<>
-          {vendorPriceText(vendor, perTable)}{vendor.priceUnit ? ` · ${vendor.priceUnit}` : ''}
+          {vendorPriceText(vendor, perTable, savedPriceBasis(vendor, info))}{vendor.priceUnit ? ` · ${vendor.priceUnit}` : ''}
           {vendor.priceTotal > 0 && changed && <> · giá đã cập nhật ({priceText(info.priceMin, info.priceMax, perTable, true)})</>}
         </>}
         subColor={isConfirmed ? 'var(--sage-600)' : 'var(--ink-400)'}
