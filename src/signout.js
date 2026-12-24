@@ -2,6 +2,7 @@
 // Mọi việc ghi bền phải xong TRƯỚC khi gọi signOut của Clerk: Clerk 5 điều hướng cứng và không phát "chưa đăng nhập" ở trang đã bấm.
 import { peekGuestToken, clearGuestToken, resetTokenProvider } from './api.js';
 import { reset as resetAnalytics } from './analytics.js';
+import { reset as resetUnanswered } from './unanswered.js';
 
 // Khoá của thiết bị (chỉ ở localStorage): không thuộc tài khoản, không bị xoá.
 const DEVICE_KEYS = ['th_guest_token', 'th_anon_id', 'th_install_hint_off'];
@@ -27,6 +28,7 @@ function wipe(store, keepDevice) {
 export function clearAccountKeys() {
   wipe(localStorage, true);
   wipe(sessionStorage, false);
+  resetUnanswered(); // bản trong bộ nhớ app và các yêu cầu đang chờ
 }
 
 export function setNoticeFlag(on) {

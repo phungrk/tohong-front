@@ -9,6 +9,7 @@ import { useShowAfter, SkelRegion, SkelHold, Bar, LoadError } from '../ui/Skel.j
 import { track } from '../analytics.js';
 import { useHistoryLayer } from '../nav.js';
 import { GuestEditSheet, GuestDeleteDialog, GuestNotices } from './GuestDialogs.jsx';
+import { parseGuests, GUESTS_ERROR } from '../guestCount.js';
 
 const GKST = {
   yes:     { label: 'Sẽ tới',  color: 'var(--sage-600)', bg: 'var(--sage-50)', border: 'var(--sage-200)', icon: 'check' },
@@ -188,7 +189,7 @@ function GkSeg({ value, onChange }) {
   );
 }
 
-export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKey = 0, noticeDock = null, onMenuOpen = () => {}, onOpenAI = () => {} }) {
+export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, role = null, active = true, refreshKey = 0, noticeDock = null, onCapacitySaved = () => {}, onMenuOpen = () => {}, onOpenAI = () => {} }) {
   const [gs, setGs]       = useState([]);
   const [capacity, setCap] = useState(0);
   const [filter, setFilter] = useState('all');
@@ -203,6 +204,41 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKe
   // Số lần ghi khách đã xong. Bản đọc bắt đầu trước một lần ghi đã xong có thể là số cũ: bỏ và đọc lại.
   const writes = useRef(0);
   const onWritten = useCallback(() => { writes.current += 1; }, []);
+
+  // T-319 H5: sửa số khách dự kiến (chỉ chủ hồ sơ). draft === null: ô sửa đóng.
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const savingRef = useRef(false);
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) { // rời tab: đóng ô, bỏ số đang gõ; lệnh đang gửi vẫn chạy
+    setWasActive(active);
+    if (!active) { setDraft(null); if (!saving) setSaveFailed(false); }
+  }
+  const draftN = draft === null ? null : parseGuests(draft);
+
+  const openEdit = () => { // đang mở sẵn thì giữ số đang gõ
+    setSaveFailed(false);
+    setDraft((d) => d ?? (capacity > 0 ? String(capacity) : ''));
+  };
+  const saveCapacity = async () => {
+    if (savingRef.current || draftN === null) return;
+    if (draftN === capacity) { setDraft(null); return; }
+    savingRef.current = true;
+    setSaving(true); setSaveFailed(false);
+    try {
+      await api.updateProfile(coupleId, { guest_count: draftN });
+      onWritten(); // bản đọc danh sách bắt đầu trước lần ghi này mang sức chứa cũ: bỏ, đọc lại
+      setCap(draftN);
+      setDraft(null);
+      onCapacitySaved(draftN);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
 
   // Load from server on mount
   useEffect(() => {
@@ -311,8 +347,35 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, refreshKe
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)' }}>
             <span>{ready ? <><b style={{ color: 'var(--sage-600)' }}>{sums.yes}</b> xác nhận · <b style={{ color: 'var(--kim-700)' }}>{sums.pending}</b> chờ</> : '\u00a0'}</span>
-            <span>{!ready ? '' : capacity > 0 ? `Sức chứa ${capacity} khách` : 'Chưa đặt sức chứa'}</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {!ready ? '' : capacity > 0 ? `Sức chứa ${capacity} khách` : 'Chưa đặt sức chứa'}
+              {ready && coupleId && role === 'owner' && (
+                <button type="button" onClick={openEdit} disabled={saving} aria-label="Sửa số khách dự kiến" title="Sửa số khách dự kiến"
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, margin: '-6px -6px -6px 0',
+                    background: 'none', border: 'none', padding: 0, cursor: saving ? 'default' : 'pointer', opacity: saving ? 0.4 : 1 }}>
+                  <Icon name="pencil" size={14} color="var(--son-600)" />
+                </button>
+              )}
+            </span>
           </div>
+          {ready && draft !== null && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
+              <input type="text" inputMode="numeric" autoFocus aria-label="Số khách dự kiến" aria-invalid={draftN === null}
+                value={draft} disabled={saving} onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveCapacity(); } }}
+                style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', fontFamily: 'var(--font-ui)', fontSize: 16, color: 'var(--ink-900)',
+                  background: 'var(--card)', border: '1.5px solid var(--line-200)', borderRadius: 'var(--r-md)', padding: '8px 12px' }} />
+              <button type="button" onClick={saveCapacity} disabled={saving || draftN === null}
+                style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 700, minHeight: 40, padding: '0 16px', borderRadius: 'var(--r-pill)', border: 'none',
+                  color: saving || draftN === null ? 'var(--ink-400)' : '#fff', background: saving || draftN === null ? 'var(--line-200)' : 'var(--son-500)',
+                  cursor: saving || draftN === null ? 'default' : 'pointer' }}>Lưu</button>
+              <button type="button" onClick={() => { setDraft(null); setSaveFailed(false); }} disabled={saving}
+                style={{ fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600, minHeight: 40, padding: '0 8px', border: 'none', background: 'none',
+                  color: 'var(--ink-500)', cursor: saving ? 'default' : 'pointer', opacity: saving ? 0.5 : 1 }}>Huỷ</button>
+            </div>
+          )}
+          {ready && draft !== null && draftN === null && <div role="alert" style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--son-600)', marginTop: 6 }}>{GUESTS_ERROR}</div>}
+          {ready && saveFailed && <div role="alert" style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--son-600)', marginTop: 6 }}>Chưa lưu được số khách. Thử lại.</div>}
         </div>
 
         <GkSeg value={filter} onChange={setFilter} />

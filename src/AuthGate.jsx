@@ -16,6 +16,7 @@ import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
 import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
+import { setOwner as setChatOwner } from './unanswered.js';
 
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
@@ -35,11 +36,15 @@ function AuthRouter() {
   // Chụp ở lần render đầu, trước mọi con.
   const [ssoPending, setSsoPending] = useState(() => /^#\/sso-callback/.test(window.location.hash));
   const { isLoaded, isSignedIn } = useAuth();
+  const { user } = useUser();
 
   // Sự kiện đăng xuất (nút ở trang này, tab khác, phiên hết hạn/thu hồi): trang chuyển từ đã đăng nhập sang chưa đăng nhập.
   // Làm ngay trong lúc render, TRƯỚC khi cây khách dựng lần đầu, để khách không thấy/không ghi lại dữ liệu tài khoản cũ.
   // Clerk 5 ở trang đã bấm không bao giờ qua đây (đã dọn ở bước bấm); các trang khác thì chỉ qua đây.
   observeAuth(isLoaded, isSignedIn);
+  // T-315: câu chưa trả lời thuộc về đúng một người (tài khoản hoặc khách); chạy trước khi cây của người đó dựng.
+  if (isLoaded && !isSignedIn) setChatOwner(null);
+  else if (isLoaded && user) setChatOwner(user.id);
 
   // Dòng báo "dữ liệu dùng thử chưa gộp được" thuộc về lượt đăng xuất vừa rồi: người khác đăng nhập (dòng báo bị gỡ) thì xoá cờ,
   // để phiên sau hết hạn không làm nó hiện lại. Tải lại trang không qua đây (lúc đó vẫn chưa đăng nhập) nên cờ và mốc hẹn giờ được giữ.

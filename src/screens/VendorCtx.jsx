@@ -1,7 +1,9 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { api } from '../api.js';
 import { track } from '../analytics.js';
 import { confirmedAmount } from '../journey.js';
+import { budgetQueue } from '../budget/writeQueue.js';
+import { settleChain, settledCat } from '../budget/vendorChain.js';
 
 // Cùng danh sách + thứ tự với BUDGET_TEMPLATE (edge/lib/budgetCategories.js), trừ "reserve"
 // (dự phòng phát sinh — không có vendor tương ứng). icon/color đồng bộ với CAT_META (useBudget.js).
@@ -20,6 +22,8 @@ export const VENDOR_CATEGORIES = [
 
 const VendorCtx = createContext(null);
 
+const EMPTY_CAT = { shortlisted: [], confirmed: null };
+
 // confirmedAmount (quy đổi giá venue theo bàn → tổng chi phí) nằm ở ../journey.js
 // để dùng chung với priceBand của sự kiện vendor_viewed. Kết quả không đổi.
 
@@ -34,8 +38,20 @@ function loadSaved(coupleId) {
   } catch { return {}; }
 }
 
-export function VendorProvider({ coupleId, onBudgetSync, children }) {
-  const [saved, setSaved] = useState({});
+export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, children }) {
+  const [saved, setSavedState] = useState({});
+  const savedRef = useRef(saved); // bản mới nhất, cập nhật đồng bộ
+  const setSaved = (next) => {
+    savedRef.current = typeof next === 'function' ? next(savedRef.current) : next;
+    setSavedState(savedRef.current);
+  };
+  // T-317/T-334: chuỗi lần bấm còn chờ ghi của mỗi hạng mục, và thao tác ghi lỗi đang báo.
+  const chainsRef = useRef(new Map());
+  const failedRef = useRef(new Map());
+  const [failedOps, setFailedOps] = useState([]);
+  const seqRef = useRef(0);
+  const syncRef = useRef(onBudgetSync);
+  useEffect(() => { syncRef.current = onBudgetSync; });
   const [budgetCats, setBudgetCats] = useState({}); // catId → allocated_tr, từ ngân sách thật
   const [guests, setGuests] = useState(0);
   const [budgetReady, setBudgetReady] = useState(false); // true khi đã thử tải ngân sách (xong hoặc lỗi)
@@ -57,38 +73,110 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
     }).catch(() => {}).finally(() => setBudgetReady(true));
   }, [coupleId]);
 
+  // T-319: số khách vừa sửa ở tab Khách mời dùng ngay, không cần tải lại.
+  const [seenSaved, setSeenSaved] = useState(savedGuests);
+  if (seenSaved !== savedGuests) {
+    setSeenSaved(savedGuests);
+    if (savedGuests) setGuests(savedGuests.n);
+  }
+
   // Persist whenever saved or coupleId changes
   useEffect(() => {
     if (!coupleId) return;
     try { localStorage.setItem(storageKey(coupleId), JSON.stringify(saved)); } catch {}
   }, [saved, coupleId]);
 
-  // GET budget → mutate items in one category → PUT back → trigger refresh
-  const syncBudgetItem = async (budgetCatId, { add, remove }) => {
-    if (!coupleId) return;
-    try {
-      const data = await api.getBudget(coupleId);
-      if (!data) return;
-      const categories = (data.categories || []).map((cat) => {
-        if (cat.id !== budgetCatId) return cat;
-        let items = cat.items || [];
-        if (remove) items = items.filter((it) => it.id !== `vendor_${remove.id}`);
-        if (add) {
-          items = items.filter((it) => it.id !== `vendor_${add.id}`);
-          items = [...items, {
-            id: `vendor_${add.id}`,
-            name: add.name,
-            amt: confirmedAmount(budgetCatId, add, data.guests),
-            status: 'confirmed',
-            vendor: true,
-          }];
-        }
-        return { ...cat, items };
-      });
-      await api.putBudget(coupleId, { categories, total_tr: data.total_tr, guests: data.guests, mung_tr: data.mung_tr });
-      onBudgetSync?.();
-    } catch { /* silent — local state is source of truth for UI */ }
+  // Một lần ghi của hàng chung: GET budget → sửa khoản vendor của một hạng mục → PUT. Lỗi thì ném ra.
+  const writeBudgetItem = async (budgetCatId, { removeIds, add }) => {
+    const data = await api.getBudget(coupleId);
+    if (!data) return null;
+    let changed = !!add;
+    const categories = (data.categories || []).map((cat) => {
+      if (cat.id !== budgetCatId) return cat;
+      let items = (cat.items || []).filter((it) => !removeIds.some((id) => it.id === `vendor_${id}`));
+      if (items.length !== (cat.items || []).length) changed = true;
+      if (add) {
+        items = items.filter((it) => it.id !== `vendor_${add.id}`);
+        items = [...items, {
+          id: `vendor_${add.id}`,
+          name: add.name,
+          amt: confirmedAmount(budgetCatId, add, data.guests),
+          status: 'confirmed',
+          vendor: true,
+        }];
+      }
+      return { ...cat, items };
+    });
+    const out = { categories, total_tr: data.total_tr, guests: data.guests, mung_tr: data.mung_tr };
+    if (changed) await api.putBudget(coupleId, out); // huỷ/bỏ khoản máy chủ chưa có thì không còn gì để ghi
+    return out;
   };
+
+  const showFailed = () => setFailedOps([...failedRef.current.values()].sort((a, b) => a.seq - b.seq));
+
+  // Xếp một lần bấm vào hàng. press = { id, add, active, unlist, removeIds }; cur = hạng mục trên màn ngay trước lần bấm.
+  const pushVendorOp = (catId, cur, press) => {
+    if (!coupleId) return;
+    const queue = budgetQueue(coupleId);
+    queue.flush(); // sửa trên màn đang chờ gộp được bấm trước thì ghi trước
+    let chain = chainsRef.current.get(catId);
+    if (!chain) {
+      chain = { base: cur.confirmed, baseList: cur.shortlisted, presses: [], left: 0 };
+      chainsRef.current.set(catId, chain);
+    }
+    chain.presses.push(press);
+    chain.left += 1;
+    const key = (id) => `${catId}/vendor_${id}`;
+    queue.push({
+      hides: press.add ? [] : press.removeIds.map(key),
+      shows: press.add ? key(press.add.id) : undefined,
+      run: () => writeBudgetItem(catId, press),
+      done: (ok) => {
+        press.ok = ok;
+        if (ok) syncRef.current?.();
+        chain.left -= 1;
+        if (chain.left) return; // còn lần bấm sau đang chờ: màn giữ như đã bấm
+        chainsRef.current.delete(catId);
+        const { confirmed, failed } = settleChain(chain);
+        setSaved((prev) => ({ ...prev, [catId]: settledCat(prev[catId] || EMPTY_CAT, chain.baseList, confirmed) }));
+        if (failed) failedRef.current.set(catId, { ...failed, catId, retrying: false });
+        else failedRef.current.delete(catId);
+        showFailed();
+      },
+    });
+  };
+
+  // Áp một thao tác bấm: đổi danh sách ngay, bỏ thao tác lỗi của hạng mục, rồi xếp việc ghi (nếu ngân sách phải đổi).
+  const applyVendorOp = (catId, before, after, { id, add = null, unlist = false }) => {
+    setSaved((prev) => ({ ...prev, [catId]: after }));
+    failedRef.current.delete(catId);
+    showFailed();
+    const chain = chainsRef.current.get(catId);
+    const active = before.confirmed?.id === id;
+    // Vendor không đang chốt, cũng không nằm trong lần ghi nào đang chờ: ngân sách không có gì phải đổi.
+    if (!add && !active && chain?.base?.id !== id && !chain?.presses.some((p) => p.id === id)) return;
+    // "Chốt" thay khoản vendor đang có, kể cả khoản còn lại do lần đổi trước ghi không được.
+    const removeIds = add
+      ? [...new Set([before.confirmed?.id, chain?.base?.id, ...(chain?.presses.map((p) => p.id) || []), ...after.shortlisted.map((v) => v.id)].filter(Boolean))]
+      : [id];
+    pushVendorOp(catId, before, { seq: ++seqRef.current, id, add, active, unlist, removeIds });
+  };
+
+  // "Thử lại": làm lại mọi thao tác lỗi đang báo, theo thứ tự bấm. Câu báo còn tới khi ghi được.
+  const retryFailed = () => {
+    [...failedRef.current.values()].sort((a, b) => a.seq - b.seq).forEach((op) => {
+      if (op.retrying) return;
+      op.retrying = true;
+      const { catId, id, add, unlist, removeIds } = op;
+      const cur = savedRef.current[catId] || EMPTY_CAT;
+      const list = unlist ? cur.shortlisted.filter((v) => v.id !== id) : cur.shortlisted;
+      const confirmed = add ? list.find((v) => v.id === id) || add : cur.confirmed?.id === id ? null : cur.confirmed;
+      setSaved((prev) => ({ ...prev, [catId]: { ...cur, shortlisted: list, confirmed } }));
+      pushVendorOp(catId, cur, { seq: ++seqRef.current, id, add, active: true, unlist, removeIds });
+    });
+  };
+
+  const dismissFailed = () => { failedRef.current.clear(); showFailed(); };
 
   // source: 'list' | 'detail' | 'compare' (chỉ để đo). Kiểm trùng trên `saved` hiện tại TRƯỚC setSaved,
   // không track trong updater (StrictMode gọi updater hai lần).
@@ -103,32 +191,27 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
   };
 
   const unsaveVendor = (catId, vendorId) => {
-    const cat = saved[catId];
-    if (!cat) return;
+    const cat = savedRef.current[catId];
+    if (!cat?.shortlisted.some((v) => v.id === vendorId)) return;
     const wasConfirmed = cat.confirmed?.id === vendorId;
-    setSaved((prev) => ({
-      ...prev,
-      [catId]: {
-        shortlisted: cat.shortlisted.filter((v) => v.id !== vendorId),
-        confirmed: wasConfirmed ? null : cat.confirmed,
-      },
-    }));
-    if (wasConfirmed) syncBudgetItem(catId, { remove: cat.confirmed });
+    const after = {
+      shortlisted: cat.shortlisted.filter((v) => v.id !== vendorId),
+      confirmed: wasConfirmed ? null : cat.confirmed,
+    };
+    applyVendorOp(catId, cat, after, { id: vendorId, unlist: true });
   };
 
   const confirmVendor = (catId, vendorId) => {
-    const cat = saved[catId] || { shortlisted: [], confirmed: null };
+    const cat = savedRef.current[catId] || EMPTY_CAT;
     const vendor = cat.shortlisted.find((v) => v.id === vendorId);
     if (!vendor) return;
-    setSaved((prev) => ({ ...prev, [catId]: { ...cat, confirmed: vendor } }));
-    syncBudgetItem(catId, { add: vendor, remove: cat.confirmed ?? undefined });
+    applyVendorOp(catId, cat, { ...cat, confirmed: vendor }, { id: vendor.id, add: vendor });
   };
 
   const unconfirmVendor = (catId) => {
-    const cat = saved[catId];
-    if (!cat) return;
-    setSaved((prev) => ({ ...prev, [catId]: { ...cat, confirmed: null } }));
-    if (cat.confirmed) syncBudgetItem(catId, { remove: cat.confirmed });
+    const cat = savedRef.current[catId];
+    if (!cat?.confirmed) return;
+    applyVendorOp(catId, cat, { ...cat, confirmed: null }, { id: cat.confirmed.id });
   };
 
   const getCatStatus = (catId) => {
@@ -164,7 +247,7 @@ export function VendorProvider({ coupleId, onBudgetSync, children }) {
   };
 
   return (
-    <VendorCtx.Provider value={{ coupleId, saved, saveVendor, unsaveVendor, confirmVendor, unconfirmVendor, getCatStatus, getBudgetConfirmed, getCatBudget, getSaved, updateVendorNote, guests, budgetReady }}>
+    <VendorCtx.Provider value={{ coupleId, saved, saveVendor, unsaveVendor, confirmVendor, unconfirmVendor, failedOps, retryFailed, dismissFailed, getCatStatus, getBudgetConfirmed, getCatBudget, getSaved, updateVendorNote, guests, budgetReady }}>
       {children}
     </VendorCtx.Provider>
   );
