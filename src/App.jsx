@@ -180,6 +180,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   const [conversations, setConversations] = useState([]);
   const [refreshKeys, setRefreshKeys] = useState({ budget: 0, guests: 0, timeline: 0 });
   const [vendorSeed, setVendorSeed] = useState(null);
+  const [prepSignal, setPrepSignal] = useState(0); // "Sắp tới" mở Kế hoạch đúng thẻ "Chuẩn bị" (T-321)
   const [bottomDock, setBottomDock] = useState(null); // khối dính đáy: chỗ neo dòng báo của màn Khách mời (T-318)
   const [savedGuests, setSavedGuests] = useState(null); // T-319: số khách vừa lưu ở tab Khách mời, đẩy sang Ngân sách và vendor
   const [chatSession, setChatSession] = useState({
@@ -432,6 +433,8 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
     goTab(i);
   };
 
+  const openPlanPrep = () => { setPrepSignal((n) => n + 1); navigate(2); };
+
   const ACTION_REFRESH_MAP = {
     add_guest: 'guests',
     update_guest_status: 'guests',
@@ -453,9 +456,9 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   }, [handleProfileEdited]);
 
   const screens = [
-    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} savedGuests={savedGuests} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} savedGuests={savedGuests} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onOpenPlan={openPlanPrep} planKey={refreshKeys.timeline} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     null, // chat is now the AI modal — not a screen
-    <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} weddingDate={couple.date} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} weddingDate={couple.date} prepSignal={prepSignal} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} savedGuests={savedGuests} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
     <ScreenGuests me={me} coupleId={coupleId} role={role} active={tab === 4} refreshKey={refreshKeys.guests} noticeDock={tab === 4 ? bottomDock : null} onCapacitySaved={handleGuestsSaved} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
   ];
