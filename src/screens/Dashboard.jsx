@@ -13,6 +13,7 @@ import { useVendorCtx, VENDOR_CATEGORIES } from './VendorCtx.jsx';
 import { whenSaved, onAllSaved } from '../pendingWrites.js';
 import { daysUntilVN, todayVN, isPastDay } from '../coupleView.js';
 import { isSavedPlan, dueText, pickUpcoming } from '../upcoming.js';
+import { viewPhases } from '../planPhases.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -203,7 +204,8 @@ function useSavedPlan(coupleId, active, planKey) {
 function DBUpcoming({ plan, weddingDate, onRetry, onOpen }) {
   if (!plan) return null;
   const saved = isSavedPlan(plan.doc);
-  const items = saved ? pickUpcoming(plan.doc.phases) : [];
+  // cùng giai đoạn "Đang làm" với tab Kế hoạch (T-320 H10)
+  const items = saved ? pickUpcoming(viewPhases(plan.doc.phases || [], weddingDate)) : [];
   if (!plan.failed && saved && items.length === 0) return null;
   return (
     <div>

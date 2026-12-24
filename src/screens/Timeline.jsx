@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '../ui/Icon.jsx';
 import { AIButton } from '../ui/AIButton.jsx';
 import { Avatar } from '../ui/atoms.jsx';
@@ -8,12 +9,42 @@ import { useShowAfter, SkelRegion, SkelHold, Bar, LoadError } from '../ui/Skel.j
 import { track } from '../analytics.js';
 import { useHistoryLayer } from '../nav.js';
 import { buildTemplate } from './checklistTemplates.js';
-import { saveBegin, saveEnd } from '../pendingWrites.js';
+import { usePlanStore, lateError, PLAN_CHANGED } from '../planStore.js';
+import { viewPhases } from '../planPhases.js';
+import { PlanEditSheet, PlanDeleteDialog, PlanNotices } from './PlanDialogs.jsx';
+import { TAGS, useDismiss } from './planSheet.js';
 import { daysUntilVN, dayMonth } from '../coupleView.js';
 
 const EMPTY_PHASES = [
   { id: 'ph_current', label: 'Việc cần làm', status: 'current', tasks: [] },
 ];
+const EMPTY_PLAN = { phases: EMPTY_PHASES, rundown: [] };
+
+const SAVE_ERR = 'Chưa lưu được. Anh chị thử lại giúp em nhé.';
+const DELETE_ERR = 'Chưa xoá được. Anh chị thử lại giúp em nhé.';
+const ADD_ERR = { margin: '14px 0 0', fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--son-700)', overflowWrap: 'anywhere' };
+const SHEET_BOX = { maxHeight: 'calc(100% - 32px)', overflowY: 'auto', overscrollBehavior: 'contain' };
+
+// Giờ đã lưu dạng ô chọn giờ hiểu được ("9:00" -> "09:00"); không đọc được thì để trống.
+const clockValue = (time) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(time || ''));
+  return m && +m[1] < 24 && +m[2] < 60 ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
+};
+
+// Một dòng việc/mốc: chạm dòng thì tick, nút bút chì mở hộp sửa (hai nút cạnh nhau, không lồng).
+function EditableRow({ editLabel, onEdit, isLast, ...row }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'stretch', gap: 4, borderBottom: isLast ? 'none' : '1px solid var(--line-100)' }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <ListRow {...row} right={null} isLast />
+      </div>
+      <button type="button" onClick={onEdit} aria-label={editLabel}
+        style={{ alignSelf: 'center', background: 'none', border: 'none', cursor: 'pointer', width: 36, height: 40, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Icon name="pencil" size={15} color="var(--ink-400)" />
+      </button>
+    </div>
+  );
+}
 
 // Nhãn giai đoạn đã qua theo việc đã làm (T-290): xong hết (và có việc) thì "Đã xong", còn lại "Đã qua".
 const PH_LABEL = {
@@ -27,7 +58,8 @@ function CheckIcon({ done }) {
 }
 
 /* ── Bottom sheet: add milestone to day-of rundown ─────────── */
-function TlAddSheet({ open, onClose, onAdd, suggestTime }) {
+function TlAddSheet({ open, sent, locked, error, onClose, onAdd, suggestTime }) {
+  const dismiss = useDismiss(onClose, sent, open);
   const [name, setName] = useState('');
   const [time, setTime] = useState(suggestTime || '14:00');
   const [tag, setTag] = useState('Tiệc');
@@ -41,9 +73,9 @@ function TlAddSheet({ open, onClose, onAdd, suggestTime }) {
   };
 
   const submit = () => {
+    if (locked) return;
     if (!name.trim()) { setErr(true); return; }
     onAdd({ name: name.trim(), time, tag });
-    onClose();
   };
 
   const lbl = { fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, letterSpacing: '0.12em',
@@ -51,17 +83,17 @@ function TlAddSheet({ open, onClose, onAdd, suggestTime }) {
 
   return (
     <div className="ov-fixed" style={{ position: 'absolute', inset: 0, zIndex: 300, pointerEvents: open ? 'all' : 'none' }}>
-      <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: open ? 'rgba(43,36,32,0.38)' : 'transparent',
+      <div onClick={dismiss} style={{ position: 'absolute', inset: 0, background: open ? 'rgba(43,36,32,0.38)' : 'transparent',
         opacity: open ? 1 : 0, transition: 'opacity .22s ease, background-color .22s ease' }} />
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: 'var(--paper)',
         borderRadius: '22px 22px 0 0', boxShadow: '0 -12px 40px rgba(80,50,40,0.18)',
         transform: open ? 'translateY(0)' : 'translateY(104%)', opacity: open ? 1 : 0,
         transition: 'transform .28s cubic-bezier(.2,.7,.3,1), opacity .28s ease',
-        padding: '10px 18px 30px' }}>
+        padding: '10px 18px 30px', ...SHEET_BOX }}>
         <div style={{ width: 36, height: 4, borderRadius: 999, background: 'var(--line-300)', margin: '0 auto 14px' }} />
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
           <div style={{ fontFamily: 'var(--font-display)', fontSize: 21, fontWeight: 600, color: 'var(--ink-900)', flex: 1 }}>Thêm mốc</div>
-          <button onClick={onClose} style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--line-100)',
+          <button onClick={dismiss} disabled={sent} style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--line-100)',
             border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="x" size={15} color="var(--ink-500)" sw={2.2} />
           </button>
@@ -99,7 +131,7 @@ function TlAddSheet({ open, onClose, onAdd, suggestTime }) {
         </div>
         <label style={{ ...lbl, marginTop: 18 }}>Loại</label>
         <div style={{ display: 'flex', gap: 7 }}>
-          {['Lễ', 'Tiệc', 'Di chuyển'].map((t) => {
+          {TAGS.map((t) => {
             const on = tag === t;
             return (
               <button key={t} onClick={() => setTag(t)} style={{ flex: 1, fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600,
@@ -109,16 +141,18 @@ function TlAddSheet({ open, onClose, onAdd, suggestTime }) {
             );
           })}
         </div>
-        <button onClick={submit} style={{ width: '100%', marginTop: 22, fontFamily: 'var(--font-ui)', fontSize: 16, fontWeight: 700,
+        {error && <p role="alert" style={ADD_ERR}>{error}</p>}
+        <button onClick={submit} disabled={locked} style={{ width: '100%', marginTop: 22, fontFamily: 'var(--font-ui)', fontSize: 16, fontWeight: 700,
           color: 'var(--fg-on-primary)', background: 'var(--son-500)', border: 'none', borderRadius: 'var(--r-pill)',
-          padding: '13px 0', cursor: 'pointer', boxShadow: 'var(--shadow-rose)' }}>Thêm vào timeline</button>
+          padding: '13px 0', cursor: locked ? 'default' : 'pointer', opacity: locked ? 0.5 : 1, boxShadow: 'var(--shadow-rose)' }}>Thêm vào timeline</button>
       </div>
     </div>
   );
 }
 
 /* ── Bottom sheet: add task to prep tab ─────────────────────── */
-function TlAddTaskSheet({ open, onClose, onAdd, phases }) {
+function TlAddTaskSheet({ open, sent, locked, error, onClose, onAdd, phases }) {
+  const dismiss = useDismiss(onClose, sent, open);
   const selectable = phases.filter((p) => p.status !== 'done');
   const defaultPhase = (selectable.find((p) => p.status === 'current') || selectable[0] || {}).id;
   const [text, setText] = useState('');
@@ -126,9 +160,9 @@ function TlAddTaskSheet({ open, onClose, onAdd, phases }) {
   const [err, setErr] = useState(false);
 
   const submit = () => {
+    if (locked) return;
     if (!text.trim()) { setErr(true); return; }
     onAdd({ text: text.trim(), phaseId });
-    onClose();
   };
 
   const lbl = { fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, letterSpacing: '0.12em',
@@ -136,17 +170,17 @@ function TlAddTaskSheet({ open, onClose, onAdd, phases }) {
 
   return (
     <div className="ov-fixed" style={{ position: 'absolute', inset: 0, zIndex: 300, pointerEvents: open ? 'all' : 'none' }}>
-      <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: open ? 'rgba(43,36,32,0.38)' : 'transparent',
+      <div onClick={dismiss} style={{ position: 'absolute', inset: 0, background: open ? 'rgba(43,36,32,0.38)' : 'transparent',
         opacity: open ? 1 : 0, transition: 'opacity .22s ease, background-color .22s ease' }} />
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: 'var(--paper)',
         borderRadius: '22px 22px 0 0', boxShadow: '0 -12px 40px rgba(80,50,40,0.18)',
         transform: open ? 'translateY(0)' : 'translateY(104%)', opacity: open ? 1 : 0,
         transition: 'transform .28s cubic-bezier(.2,.7,.3,1), opacity .28s ease',
-        padding: '10px 18px 30px' }}>
+        padding: '10px 18px 30px', ...SHEET_BOX }}>
         <div style={{ width: 36, height: 4, borderRadius: 999, background: 'var(--line-300)', margin: '0 auto 14px' }} />
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
           <div style={{ fontFamily: 'var(--font-display)', fontSize: 21, fontWeight: 600, color: 'var(--ink-900)', flex: 1 }}>Thêm việc</div>
-          <button onClick={onClose} style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--line-100)',
+          <button onClick={dismiss} disabled={sent} style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--line-100)',
             border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="x" size={15} color="var(--ink-500)" sw={2.2} />
           </button>
@@ -194,9 +228,10 @@ function TlAddTaskSheet({ open, onClose, onAdd, phases }) {
             );
           })}
         </div>
-        <button onClick={submit} style={{ width: '100%', marginTop: 22, fontFamily: 'var(--font-ui)', fontSize: 16, fontWeight: 700,
+        {error && <p role="alert" style={ADD_ERR}>{error}</p>}
+        <button onClick={submit} disabled={locked} style={{ width: '100%', marginTop: 22, fontFamily: 'var(--font-ui)', fontSize: 16, fontWeight: 700,
           color: 'var(--fg-on-primary)', background: 'var(--son-500)', border: 'none', borderRadius: 'var(--r-pill)',
-          padding: '13px 0', cursor: 'pointer', boxShadow: 'var(--shadow-rose)' }}>Thêm vào kế hoạch</button>
+          padding: '13px 0', cursor: locked ? 'default' : 'pointer', opacity: locked ? 0.5 : 1, boxShadow: 'var(--shadow-rose)' }}>Thêm vào kế hoạch</button>
       </div>
     </div>
   );
@@ -204,7 +239,7 @@ function TlAddTaskSheet({ open, onClose, onAdd, phases }) {
 
 const phaseNote = (ph, s, doneN) => (ph.status === 'done' ? (ph.tasks.length >= 1 && doneN === ph.tasks.length ? 'Đã xong' : 'Đã qua') : s.note);
 
-function TlPrepTab({ phases, onToggle, onAdd }) {
+function TlPrepTab({ phases, onToggle, onEdit, onAdd }) {
   const currentPhase = phases.find((p) => p.status === 'current');
   const pendingCount = currentPhase ? currentPhase.tasks.filter((t) => !t.done).length : 0;
   return (
@@ -225,10 +260,11 @@ function TlPrepTab({ phases, onToggle, onAdd }) {
             <SectionHeader label={ph.label} color={s.color}
               count={`${phaseNote(ph, s, doneN) ? phaseNote(ph, s, doneN) + ' · ' : ''}${doneN}/${ph.tasks.length}`} />
             {ph.tasks.map((t, ti) => (
-              <ListRow key={t.id} leading={<CheckIcon done={t.done} />}
+              <EditableRow key={t.id} leading={<CheckIcon done={t.done} />}
                 title={t.text} muted={t.done}
                 titleStyle={{ textDecoration: t.done ? 'line-through' : 'none' }}
-                onClick={() => onToggle(ph.id, t.id)} right={null}
+                onClick={() => onToggle(ph.id, t.id)}
+                editLabel={`Sửa việc ${t.text}`} onEdit={() => onEdit(ph.id, t.id)}
                 isLast={ti === ph.tasks.length - 1} />
             ))}
           </div>
@@ -243,7 +279,7 @@ function TlPrepTab({ phases, onToggle, onAdd }) {
   );
 }
 
-function TlAiSuggestions({ suggestions, onAccept, onDismiss }) {
+function TlAiSuggestions({ suggestions, locked, onAccept, onDismiss }) {
   if (!suggestions.length) return null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
@@ -267,7 +303,7 @@ function TlAiSuggestions({ suggestions, onAccept, onDismiss }) {
             <div style={{ display: 'flex', gap: 7, marginTop: 9, marginLeft: 21 }}>
               <button onClick={() => onDismiss(suggestion.id)} style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: 'var(--ink-500)',
                 background: 'var(--card)', border: '1px solid var(--line-300)', borderRadius: 'var(--r-pill)', padding: '6px 12px', cursor: 'pointer' }}>Bỏ qua</button>
-              <button onClick={() => onAccept(suggestion)} style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: 'var(--fg-on-primary)',
+              <button onClick={() => onAccept(suggestion)} disabled={locked} style={{ opacity: locked ? 0.5 : 1, fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 600, color: 'var(--fg-on-primary)',
                 background: 'var(--son-500)', border: 'none', borderRadius: 'var(--r-pill)', padding: '6px 14px', cursor: 'pointer' }}>Thêm vào lịch</button>
             </div>
           </div>
@@ -277,7 +313,7 @@ function TlAiSuggestions({ suggestions, onAccept, onDismiss }) {
   );
 }
 
-function TlDayTab({ rundown, suggestions, onToggle, onAdd, onAcceptSuggestion, onDismissSuggestion }) {
+function TlDayTab({ rundown, suggestions, locked, onToggle, onEdit, onAdd, onAcceptSuggestion, onDismissSuggestion }) {
   const doneN = rundown.filter((r) => r.done).length;
   return (
     <div style={{ padding: '12px 0 24px' }}>
@@ -288,12 +324,13 @@ function TlDayTab({ rundown, suggestions, onToggle, onAdd, onAcceptSuggestion, o
         <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 500, color: 'var(--ink-400)', flexShrink: 0, fontVariantNumeric: 'lining-nums tabular-nums' }}>{doneN}/{rundown.length} mốc</span>
       </div>
       {rundown.map((r, i) => (
-        <ListRow key={r.id} leading={<CheckIcon done={r.done} />}
+        <EditableRow key={r.id} leading={<CheckIcon done={r.done} />}
           title={r.name} muted={r.done}
           titleStyle={{ textDecoration: r.done ? 'line-through' : 'none' }}
           value={<Amount value={r.time} color={r.done ? 'var(--ink-400)' : 'var(--ink-900)'} />}
           sub={r.tag}
-          onClick={() => onToggle(r.id)} right={null}
+          onClick={() => onToggle(r.id)}
+          editLabel={`Sửa mốc ${r.name}`} onEdit={() => onEdit(r.id)}
           isLast={i === rundown.length - 1} />
       ))}
       {rundown.length === 0 && (
@@ -302,7 +339,7 @@ function TlDayTab({ rundown, suggestions, onToggle, onAdd, onAcceptSuggestion, o
           Chưa có mốc ngày cưới. Thêm mốc đầu tiên để Tơ Hồng có dữ liệu phân tích.
         </div>
       )}
-      <TlAiSuggestions suggestions={suggestions} onAccept={onAcceptSuggestion} onDismiss={onDismissSuggestion} />
+      <TlAiSuggestions suggestions={suggestions} locked={locked} onAccept={onAcceptSuggestion} onDismiss={onDismissSuggestion} />
       <button onClick={onAdd} style={{ width: '100%', marginTop: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
         fontFamily: 'var(--font-ui)', fontSize: 13.5, fontWeight: 600, color: 'var(--son-600)',
         background: 'transparent', border: '1.5px dashed var(--son-200)', borderRadius: 'var(--r-md)', padding: '11px 0', cursor: 'pointer' }}>
@@ -312,7 +349,104 @@ function TlDayTab({ rundown, suggestions, onToggle, onAdd, onAcceptSuggestion, o
   );
 }
 
-export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, weddingDate = null, prepSignal = 0, onMenuOpen = () => {}, onOpenAI = () => {} }) {
+// State kèm ref đọc được ngay trong callback của lần ghi (trả lời về sau nhiều lần render).
+function useLiveState(initial) {
+  const [value, setValue] = useState(initial);
+  const ref = useRef(value);
+  const set = useCallback((next) => {
+    ref.current = typeof next === 'function' ? next(ref.current) : next;
+    setValue(ref.current);
+  }, []);
+  return [value, set, ref];
+}
+
+const findItem = (doc, at) => {
+  if (!at) return null;
+  const rows = at.list === 'run' ? doc.rundown : doc.phases.find((p) => p.id === at.phId)?.tasks;
+  return rows?.find((r) => r.id === at.id) || null;
+};
+const nameOf = (list, item) => (list === 'run' ? item.name : item.text) || '';
+
+// Sửa và xoá việc/mốc (T-320 H2–H4, H6). Danh sách chỉ đổi sau khi máy chủ nhận.
+function usePlanEditing(store) {
+  // box = hộp sửa đang mở; confirm = hộp hỏi lại. seq phân biệt từng lần mở: hộp đã đóng không nhận lỗi.
+  const [box, setBox, boxRef] = useLiveState(null);
+  const [confirm, setConfirm, confirmRef] = useLiveState(null);
+  const seq = useRef(0);
+  const item = findItem(store.doc, box);
+
+  // Thứ tự hai lớp: hộp sửa trước, hộp hỏi lại sau (đóng cả hai cùng lúc thì lùi một lần).
+  useHistoryLayer(!!item, () => { setBox(null); setConfirm(null); });
+  useHistoryLayer(!!item && !!confirm, () => setConfirm(null));
+
+  const open = (list, id, phId) => {
+    const it = findItem(store.doc, { list, id, phId });
+    if (!it) return;
+    setConfirm(null);
+    setBox({ list, id, phId, seq: ++seq.current, sent: false, error: '',
+      draft: { name: nameOf(list, it), time: clockValue(it.time), tag: it.tag } });
+  };
+  const close = () => { setBox(null); setConfirm(null); };
+  const closeAllFor = (sent) => {
+    const same = (b) => b && b.list === sent.list && b.id === sent.id && b.phId === sent.phId;
+    if (same(boxRef.current)) close();
+  };
+
+  const save = async () => {
+    const sent = boxRef.current;
+    const it = findItem(store.doc, sent);
+    if (!it || store.isWriting()) return;
+    const { list, id, phId, draft } = sent;
+    const name = draft.name.trim();
+    const patch = {};
+    if (name !== nameOf(list, it).trim()) patch[list === 'run' ? 'name' : 'text'] = name;
+    if (list === 'run') {
+      if (draft.time !== clockValue(it.time)) patch.time = draft.time;
+      if (draft.tag !== it.tag) patch.tag = draft.tag;
+    }
+    if (!Object.keys(patch).length) { close(); return; }
+    setBox({ ...sent, sent: true, error: '' });
+    if (await store.submit({ type: 'edit', list, id, phId, patch })) closeAllFor(sent);
+    else if (boxRef.current?.seq === sent.seq) setBox({ ...boxRef.current, sent: false, error: SAVE_ERR });
+    else store.notify(lateError('edit', list, nameOf(list, it)));
+  };
+
+  const askDelete = () => {
+    if (!boxRef.current || store.isWriting()) return;
+    setBox({ ...boxRef.current, error: '' });
+    setConfirm({ seq: ++seq.current, sent: false, error: '' });
+  };
+
+  const remove = async () => {
+    const asked = confirmRef.current;
+    const sent = boxRef.current;
+    const it = findItem(store.doc, sent);
+    if (!asked || !it || store.isWriting()) return;
+    const { list, id, phId } = sent;
+    setConfirm({ ...asked, sent: true, error: '' });
+    if (await store.submit({ type: 'delete', list, id, phId })) closeAllFor(sent);
+    else if (confirmRef.current?.seq === asked.seq) setConfirm({ ...asked, sent: false, error: DELETE_ERR });
+    else store.notify(lateError('delete', list, nameOf(list, it)));
+  };
+
+  const kind = box?.list === 'run' ? 'mốc' : 'việc';
+  return {
+    open,
+    dialogs: item && (
+      <>
+        <PlanEditSheet key={box.seq} kind={kind} draft={box.draft} locked={store.writing} busy={box.sent} covered={!!confirm} error={box.error}
+          onChange={(part) => setBox((b) => b && { ...b, draft: { ...b.draft, ...part } })}
+          onSave={save} onDelete={askDelete} onClose={close} />
+        {confirm && (
+          <PlanDeleteDialog key={confirm.seq} kind={kind} name={nameOf(box.list, item)} locked={store.writing} busy={confirm.sent} error={confirm.error}
+            onConfirm={remove} onClose={() => setConfirm(null)} />
+        )}
+      </>
+    ),
+  };
+}
+
+export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, weddingDate, refreshKey = 0, noticeDock = null, prepSignal = 0, onMenuOpen = () => {}, onOpenAI = () => {} }) {
   const [tab, setTab] = useState('prep');
   // Đi từ "Sắp tới" ở Trang chủ: luôn về thẻ "Chuẩn bị", kể cả khi đang để thẻ "Ngày cưới" (T-321).
   const [seenPrep, setSeenPrep] = useState(prepSignal);
@@ -323,15 +457,18 @@ export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, wedding
   // Đang chờ = còn chờ /api/me, hoặc đã có coupleId mà timeline + summary chưa về (T-061).
   const waiting = !failed && me.status !== 'error' && (me.status === 'loading' || (!!coupleId && !loaded));
   const showSk = useShowAfter(waiting);
-  const [phases, setPhases] = useState(EMPTY_PHASES);
-  const [rundown, setRundown] = useState([]);
+  const store = usePlanStore(coupleId, EMPTY_PLAN);
+  const { rundown } = store.doc;
   const [suggestions, setSuggestions] = useState([]);
-  const [wedding, setWedding] = useState({ date: null, daysLeft: null });
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [taskSheetOpen, setTaskSheetOpen] = useState(false);
-  useHistoryLayer(sheetOpen, () => setSheetOpen(false));
-  useHistoryLayer(taskSheetOpen, () => setTaskSheetOpen(false));
-  const saveTimer = useRef(null);
+  const [wedding, setWedding] = useState({ date: null });
+  // Hộp "Thêm việc" / "Thêm mốc" đang mở: { kind: 'task'|'run', seq, sent, error }.
+  const [add, setAdd, addRef] = useLiveState(null);
+  const addSeq = useRef(0);
+  const openAdd = (kind) => setAdd({ kind, seq: ++addSeq.current, sent: false, error: '' });
+  const closeAdd = () => setAdd(null);
+  useHistoryLayer(add?.kind === 'run', closeAdd);
+  useHistoryLayer(add?.kind === 'task', closeAdd);
+  const editing = usePlanEditing(store);
 
   const lastTime = rundown.length ? (rundown[rundown.length - 1].time ?? '13:30') : '13:30';
   const suggestTime = (() => {
@@ -343,110 +480,106 @@ export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, wedding
   // Load timeline data + AI suggestions on mount.
   // If the timeline has never been saved (updated_at === null) and we know the wedding date,
   // auto-generate the appropriate checklist template and save it.
+  // `refreshKey` đổi (chat vừa thêm việc...) thì tải lại tại chỗ: giữ màn, hộp đang mở và dòng báo.
+  const shownFor = useRef(null);
   useEffect(() => {
     if (!coupleId) return;
     let cancelled = false;
-    setFailed(false);
-    setLoaded(false);
-    Promise.all([api.getTimeline(coupleId), api.getSummary(coupleId)])
-      .then(async ([data, summary]) => {
-        if (cancelled) return;
-        setLoaded(true); // cùng lô cập nhật với phases/wedding bên dưới (trước await đầu tiên)
-        const daysLeft = summary?.profile?.wedding_date ? daysUntilVN(summary.profile.wedding_date) : null; // theo lịch giờ VN
-        setWedding({
-          date: summary?.profile?.wedding_date || null,
-          daysLeft,
-        });
+    const loadKey = `${coupleId}:${tries}`;
+    const fresh = shownFor.current !== loadKey;
+    if (fresh) { setFailed(false); setLoaded(false); }
+    // Cả lượt tải xếp sau các lệnh ghi đang chờ, để bản đọc cũ không đè lần ghi vừa xong.
+    store.exclusive(async () => {
+      const [data, summary] = await Promise.all([api.getTimeline(coupleId), api.getSummary(coupleId)]);
+      if (cancelled) return;
+      shownFor.current = loadKey;
+      setLoaded(true); // cùng lô cập nhật với kế hoạch/ngày cưới bên dưới (trước await đầu tiên)
+      const date = summary?.profile?.wedding_date || null;
+      setWedding({ date });
+      const daysLeft = date ? daysUntilVN(date) : null; // theo lịch giờ VN
 
-        if (!data?.updated_at && daysLeft != null) {
-          // First load after onboarding — generate template from wedding date
-          const { phases: initPhases, rundown: initRundown } = buildTemplate(daysLeft);
-          setPhases(initPhases);
-          setRundown(initRundown);
-          api.putTimeline(coupleId, { phases: initPhases, rundown: initRundown }).catch(() => {});
-        } else {
-          if (data?.phases) setPhases(data.phases);
-          if (data?.rundown) setRundown(data.rundown);
-          if (data?.rundown?.length) {
-            try {
-              const result = await api.getTimelineSuggestions(coupleId);
-              if (!cancelled && result?.source === 'ai') setSuggestions(result.suggestions || []);
-            } catch {
-              if (!cancelled) setSuggestions([]);
-            }
-          }
+      if (!data?.updated_at && daysLeft != null) {
+        // First load after onboarding — generate template from wedding date
+        const { phases, rundown: initRundown } = buildTemplate(daysLeft);
+        await store.seed({ phases, rundown: initRundown });
+      } else {
+        store.reset({ phases: data?.phases || EMPTY_PHASES, rundown: data?.rundown || [] });
+        if (data?.rundown?.length) {
+          // Gợi ý AI có thể chậm: không giữ hàng đợi ghi chờ nó.
+          api.getTimelineSuggestions(coupleId)
+            .then((result) => { if (!cancelled && result?.source === 'ai') setSuggestions(result.suggestions || []); })
+            .catch(() => { if (!cancelled) setSuggestions([]); });
         }
-      })
-      .catch(() => { if (!cancelled) setFailed(true); });
+      }
+    }).catch(() => { if (!cancelled && fresh) setFailed(true); });
     return () => { cancelled = true; };
-  }, [coupleId, tries]);
+  }, [coupleId, tries, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Lần lưu đang chờ được đếm để Trang chủ đợi lưu xong rồi mới tải số liệu (pendingWrites.js).
-  const timerOn = useRef(false);
-  const scheduleSave = (nextPhases, nextRundown) => {
-    if (!coupleId) return;
-    clearTimeout(saveTimer.current);
-    if (!timerOn.current) { timerOn.current = true; saveBegin(); }
-    saveTimer.current = setTimeout(() => {
-      timerOn.current = false;
-      api.putTimeline(coupleId, { phases: nextPhases, rundown: nextRundown })
-        .catch(() => {}).finally(saveEnd);
-    }, 800);
+  // Thẻ trong chat vừa ghi kế hoạch: đọc lại để lần ghi sau ở đây không đè mất.
+  const [changedOutside, setChangedOutside] = useState(0);
+  useEffect(() => {
+    const onChanged = () => setChangedOutside((n) => n + 1);
+    window.addEventListener(PLAN_CHANGED, onChanged);
+    return () => window.removeEventListener(PLAN_CHANGED, onChanged);
+  }, []);
+  useEffect(() => {
+    if (!coupleId || !changedOutside) return;
+    store.exclusive(async () => {
+      const data = await api.getTimeline(coupleId);
+      if (data?.phases) store.reset({ phases: data.phases, rundown: data.rundown || [] });
+    }).catch(() => {});
+  }, [changedOutside]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ngày cưới hiệu lực: bản mới nhất App đang giữ (đổi ở Trang chủ), App chưa biết thì bản đã tải cùng kế hoạch.
+  const effDate = weddingDate !== undefined ? weddingDate : (wedding.date ? String(wedding.date).split('T')[0] : null);
+  const weddingLabel = dayMonth(effDate);
+  const daysLeft = effDate ? daysUntilVN(effDate) : null;
+  const phases = viewPhases(store.doc.phases, effDate); // trạng thái giai đoạn tính lúc hiển thị (H8)
+
+  // Thêm việc/mốc: hộp còn mở tới khi máy chủ nhận; đã đóng mà lỗi thì báo trên màn.
+  const submitAdd = async (op, name) => {
+    const sent = addRef.current;
+    if (!sent || store.isWriting()) return;
+    setAdd({ ...sent, sent: true, error: '' });
+    const ok = await store.submit(op);
+    const stillOpen = addRef.current?.seq === sent.seq;
+    if (ok) { if (stillOpen) closeAdd(); }
+    else if (stillOpen) setAdd({ ...sent, sent: false, error: lateError('add', op.list, name) });
+    else store.notify(lateError('add', op.list, name));
   };
 
-  const addTask = ({ text, phaseId }) => {
-    setPhases((ps) => {
-      const next = ps.map((p) =>
-        p.id === phaseId ? { ...p, tasks: [...p.tasks, { id: 'pt' + Date.now(), text, done: false }] } : p
-      );
-      scheduleSave(next, rundown);
-      return next;
-    });
-  };
+  const addTask = ({ text, phaseId }) => submitAdd({ type: 'add', list: 'task', phId: phaseId, item: { id: 'pt' + Date.now(), text, done: false } }, text);
+  const milestoneOp = ({ name, time, tag }) => ({ type: 'add', list: 'run', item: { id: 'r' + Date.now(), time, name, tag, done: false } });
+  const addMilestone = (values) => submitAdd(milestoneOp(values), values.name);
 
-  const addMilestone = ({ name, time, tag }) => {
-    setRundown((rs) => {
-      const next = [...rs, { id: 'r' + Date.now(), time, name, tag, done: false }];
-      next.sort((a, b) => a.time.localeCompare(b.time));
-      scheduleSave(phases, next);
-      return next;
-    });
-  };
-
-  const acceptSuggestion = (suggestion) => {
-    addMilestone({ name: suggestion.label, time: suggestion.time, tag: suggestion.tag || 'Tiệc' });
-    setSuggestions((items) => items.filter((item) => item.id !== suggestion.id));
+  const acceptSuggestion = async (suggestion) => {
+    if (store.isWriting()) return;
+    const op = milestoneOp({ name: suggestion.label, time: suggestion.time, tag: suggestion.tag || 'Tiệc' });
+    if (await store.submit(op)) setSuggestions((items) => items.filter((item) => item.id !== suggestion.id));
+    else store.notify(lateError('add', 'run', suggestion.label));
   };
 
   const togglePrep = (phId, tId) => {
-    setPhases((ps) => {
-      const phase = ps.find((p) => p.id === phId);
-      const task = phase?.tasks.find((t) => t.id === tId);
-      const next = ps.map((p) =>
-        p.id === phId ? { ...p, tasks: p.tasks.map((t) => t.id === tId ? { ...t, done: !t.done } : t) } : p
-      );
-      track('checklist_task_toggled', { journey: 'checklist', phase_id: phId, task_id: tId, done: !task?.done, phase_status: phase?.status });
-      scheduleSave(next, rundown);
-      return next;
-    });
+    const phase = phases.find((p) => p.id === phId);
+    const task = phase?.tasks.find((t) => t.id === tId);
+    if (!task) return;
+    track('checklist_task_toggled', { journey: 'checklist', phase_id: phId, task_id: tId, done: !task.done, phase_status: phase.status });
+    store.toggle({ list: 'task', phId, id: tId, name: task.text, patch: { done: !task.done } });
   };
 
   const toggleRun = (id) => {
-    setRundown((rs) => {
-      const item = rs.find((r) => r.id === id);
-      const next = rs.map((r) => r.id === id ? { ...r, done: !r.done } : r);
-      track('rundown_item_toggled', { journey: 'checklist', item_id: id, done: !item?.done, tag: item?.tag });
-      scheduleSave(phases, next);
-      return next;
-    });
+    const item = rundown.find((r) => r.id === id);
+    if (!item) return;
+    track('rundown_item_toggled', { journey: 'checklist', item_id: id, done: !item.done, tag: item.tag });
+    store.toggle({ list: 'run', id, name: item.name, patch: { done: !item.done } });
   };
+
+  // Chừa cuối màn đúng bằng chiều cao khung dòng báo để cuộn được mọi thứ lên khỏi nó. Chỉ nới, không thu: thu lại sẽ làm danh sách nhảy.
+  const [noticeRoom, setNoticeRoom] = useState(0);
+  const growNoticeRoom = useCallback((h) => setNoticeRoom((room) => Math.max(room, h)), []);
 
   const allTasks = phases.flatMap((p) => p.tasks);
   const donePrep = allTasks.filter((t) => t.done).length;
-  // Ngày cưới hiệu lực: bản mới nhất App đang giữ (đổi ở Trang chủ), chưa có thì bản đã tải cùng kế hoạch.
-  const effDate = weddingDate || (wedding.date ? String(wedding.date).split('T')[0] : null);
-  const weddingLabel = dayMonth(effDate);
-  const daysLeft = effDate ? daysUntilVN(effDate) : null;
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--paper)', position: 'relative' }}>
@@ -486,19 +619,26 @@ export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, wedding
           ? <SkelRegion style={{ paddingTop: 16 }}><Bar h={55} r="var(--r-lg)" /><Bar h={35} mt={14} /><Bar h={61} mt={8} /><Bar h={61} mt={8} /><Bar h={61} mt={8} /><Bar h={61} mt={8} /></SkelRegion>
           : <SkelHold />)
         : tab === 'prep'
-          ? <TlPrepTab phases={phases} onToggle={togglePrep} onAdd={() => setTaskSheetOpen(true)} />
+          ? <TlPrepTab phases={phases} onToggle={togglePrep} onEdit={(phId, id) => editing.open('task', id, phId)} onAdd={() => openAdd('task')} />
           : <TlDayTab
               rundown={rundown}
               suggestions={suggestions}
+              locked={store.writing}
               onToggle={toggleRun}
-              onAdd={() => setSheetOpen(true)}
+              onEdit={(id) => editing.open('run', id)}
+              onAdd={() => openAdd('run')}
               onAcceptSuggestion={acceptSuggestion}
               onDismissSuggestion={(id) => setSuggestions((items) => items.filter((item) => item.id !== id))}
             />}
       </div>
 
-      <TlAddSheet key={`milestone-${sheetOpen}-${suggestTime}`} open={sheetOpen} onClose={() => setSheetOpen(false)} onAdd={addMilestone} suggestTime={suggestTime} />
-      <TlAddTaskSheet key={`task-${taskSheetOpen}`} open={taskSheetOpen} onClose={() => setTaskSheetOpen(false)} onAdd={addTask} phases={phases} />
+      {noticeRoom > 0 && <div aria-hidden="true" style={{ flexShrink: 0, height: noticeRoom }} />}
+      <TlAddSheet key={`milestone-${add?.kind === 'run' ? add.seq : 'off'}`} open={add?.kind === 'run'} sent={!!add?.sent} locked={store.writing} error={add?.error}
+        onClose={closeAdd} onAdd={addMilestone} suggestTime={suggestTime} />
+      <TlAddTaskSheet key={`task-${add?.kind === 'task' ? add.seq : 'off'}`} open={add?.kind === 'task'} sent={!!add?.sent} locked={store.writing} error={add?.error}
+        onClose={closeAdd} onAdd={addTask} phases={phases} />
+      {editing.dialogs}
+      {noticeDock && createPortal(<PlanNotices notices={store.notices} onDismiss={store.dismiss} onHeight={growNoticeRoom} />, noticeDock)}
     </div>
   );
 }

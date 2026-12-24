@@ -8,6 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test:plan": "node --test scripts/test-plan-t320.mjs",
     "test:unanswered": "node --test scripts/test-unanswered.mjs",
     "test:journey": "node --test scripts/test-journey.mjs",
     "test:vendor-images": "node --test scripts/test-vendor-images.mjs",
