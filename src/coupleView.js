@@ -3,6 +3,18 @@
 const VN_OFFSET_MS = 7 * 3600 * 1000;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})/;
 
+/** Hôm nay theo lịch giờ Việt Nam: { y, m, d } (m từ 1). */
+export function todayVN(now = Date.now()) {
+  const t = new Date(now + VN_OFFSET_MS);
+  return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
+}
+
+/** Ngày lịch (m từ 1) đứng trước hôm nay giờ VN; đúng hôm nay thì không (T-319). */
+export function isPastDay(y, m, d, now = Date.now()) {
+  const t = todayVN(now);
+  return Date.UTC(y, m - 1, d) < Date.UTC(t.y, t.m - 1, t.d);
+}
+
 /** Số ngày lịch từ hôm nay (giờ VN) đến ngày cưới `YYYY-MM-DD`; âm nếu đã qua; không có ngày thì null. */
 export function daysDiffVN(iso, now = Date.now()) {
   const m = DATE_RE.exec(String(iso || ''));

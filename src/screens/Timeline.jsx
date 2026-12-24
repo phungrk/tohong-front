@@ -446,8 +446,11 @@ function usePlanEditing(store) {
   };
 }
 
-export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, weddingDate, refreshKey = 0, noticeDock = null, onMenuOpen = () => {}, onOpenAI = () => {} }) {
+export function ScreenTimeline({ me = { status: 'ok' }, coupleId = null, weddingDate, refreshKey = 0, noticeDock = null, prepSignal = 0, onMenuOpen = () => {}, onOpenAI = () => {} }) {
   const [tab, setTab] = useState('prep');
+  // Đi từ "Sắp tới" ở Trang chủ: luôn về thẻ "Chuẩn bị", kể cả khi đang để thẻ "Ngày cưới" (T-321).
+  const [seenPrep, setSeenPrep] = useState(prepSignal);
+  if (seenPrep !== prepSignal) { setSeenPrep(prepSignal); setTab('prep'); }
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);

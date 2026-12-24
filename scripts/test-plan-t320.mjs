@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { viewPhases } from '../src/planPhases.js';
 import { applyOp } from '../src/planOps.js';
+import { pickUpcoming } from '../src/upcoming.js';
 
 const now = Date.parse('2026-12-15T19:00:00Z'); // 02:00 ngày 16/12/2026 giờ VN
 const ph = (label, status = 'upcoming') => ({ id: label, label, status, tasks: [{ id: 'a', text: 'x', done: false }] });
@@ -27,4 +28,9 @@ test('sửa, xoá chỉ đổi đúng dòng; mốc xếp lại theo giờ, trùn
   assert.deepEqual(moved.rundown.map((r) => r.id), ['1', '3', '2']);
   assert.deepEqual(applyOp(doc, { type: 'delete', list: 'task', phId: 'p', id: 'a' }).phases[0].tasks, []);
   assert.deepEqual(doc.phases[0].tasks.length, 1);
+});
+
+test('"Sắp tới" lấy việc theo giai đoạn Đang làm của tab Kế hoạch, không theo trạng thái lưu (H10)', () => {
+  const plan = [ph('12–10 tháng trước cưới', 'current'), ph('9–6 tháng trước cưới'), ph('Sau cưới')];
+  assert.deepEqual(pickUpcoming(viewPhases(plan, '2027-10-12', now)).map((i) => i.phase), ['9–6 tháng trước cưới', 'Sau cưới']);
 });
