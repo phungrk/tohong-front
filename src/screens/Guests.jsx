@@ -217,8 +217,16 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, role = nu
   }
   const draftN = draft === null ? null : parseGuests(draft);
 
+  // Ô chỉ nhận con trỏ khi người dùng vừa bấm mở. Không dùng autoFocus: danh sách tải lại (chat AI thêm khách)
+  // dựng lại ô đang mở, giật con trỏ khỏi khung chat và Enter sẽ lưu nhầm số khách.
+  const focusDraft = useRef(false);
+  const draftInput = useCallback((el) => {
+    if (el && focusDraft.current) { focusDraft.current = false; el.focus(); }
+  }, []);
+
   const openEdit = () => { // đang mở sẵn thì giữ số đang gõ
     setSaveFailed(false);
+    focusDraft.current = draft === null;
     setDraft((d) => d ?? (capacity > 0 ? String(capacity) : ''));
   };
   const saveCapacity = async () => {
@@ -360,7 +368,7 @@ export function ScreenGuests({ me = { status: 'ok' }, coupleId = null, role = nu
           </div>
           {ready && draft !== null && (
             <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
-              <input type="text" inputMode="numeric" autoFocus aria-label="Số khách dự kiến" aria-invalid={draftN === null}
+              <input type="text" inputMode="numeric" ref={draftInput} aria-label="Số khách dự kiến" aria-invalid={draftN === null}
                 value={draft} disabled={saving} onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveCapacity(); } }}
                 style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', fontFamily: 'var(--font-ui)', fontSize: 16, color: 'var(--ink-900)',
