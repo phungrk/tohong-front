@@ -4,6 +4,7 @@ import { saveBegin, saveEnd } from './savedBudgetSig.js';
 import { budgetQueue } from './writeQueue.js';
 import { templateBaselines, getCategoryBaseline } from './templateBaseline.js';
 import { toPayload, docToPayload, mergeBudget } from './mergeBudget.js';
+import { withItems, honeymoonShift, sendUndrawn, commitUndrawn, savedUndrawn } from './budgetRules.js';
 
 // T-195: số phân bổ để HIỂN THỊ/tính tổng, đúng cách thẻ chat đọc (cards.jsx). Không dùng để ghi lại dữ liệu đã lưu.
 export const amtOf = (c) => Number(c?.allocated_tr) || 0;
@@ -42,6 +43,8 @@ const applyCats = (prev, list) => list.map((c) => {
   return withMeta({ ...old, ...c, items: (c.items || []).map((it) => ({ ...(old.items || []).find((x) => x.id === it.id), ...it })) });
 });
 const applyPatches = (doc, patches) => patches.reduce((d, p) => mergeBudget(d, p.before, p.after), doc);
+const honeymoonOf = (cats) => amtOf((cats || []).find((c) => c.id === 'honeymoon'));
+const lastUndrawn = (patches) => [...patches].reverse().find((p) => p.undrawn != null)?.undrawn;
 
 export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGuests = null) {
   const queue = budgetQueue(coupleId);
@@ -69,6 +72,9 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
   const flushedRef = useRef(null); // bản trên màn tại lần đưa vào hàng gần nhất: khác bản đang hiện = phần chưa đưa vào hàng
   const timerOn = useRef(false);   // đang chờ gộp 800ms
   const unregister = useRef(null);
+  // T-316 H4: N ("phần chưa rút được") đi cùng số đang hiện; patchUndrawnRef = N của phần đang chờ gộp.
+  const undrawnRef = useRef(0);
+  const patchUndrawnRef = useRef(null);
 
   // T-319: số khách vừa lưu vào hồ sơ (máy chủ đã ghi cả bảng): cập nhật màn và nền ngay, để lần tự lưu sau không ghi đè số cũ.
   const [seenSaved, setSeenSaved] = useState(savedGuests);
@@ -87,7 +93,11 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
 
   // Đặt màn theo một bản của máy chủ, cộng phần đang chờ/chưa lưu và phần đang chờ gộp.
   const rebase = (serverDoc, extraMeta = {}) => {
-    const base = applyPatches(serverDoc, [...unsavedRef.current, ...queue.pendingPatches()]);
+    const patches = [...unsavedRef.current, ...queue.pendingPatches()];
+    const base = applyPatches(serverDoc, patches);
+    undrawnRef.current = patchUndrawnRef.current
+      ?? lastUndrawn(patches)
+      ?? savedUndrawn(coupleId, honeymoonOf(serverDoc.categories));
     const view = timerOn.current ? mergeBudget(base, flushedRef.current, screen()) : base;
     const metaOf = (d, m) => ({ ...m, ...extraMeta, totalTr: Number(d.total_tr) || 0, guests: Number(d.guests) || 0, mungTr: Number(d.mung_tr) || 0 });
     flushedRef.current = toPayload(applyCats(catsRef.current, base.categories), metaOf(base, metaRef.current));
@@ -141,7 +151,10 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
           const merged = applyPatches(docToPayload(doc), sent);
           out = toPayload(merged.categories, { totalTr: merged.total_tr, guests: merged.guests, mungTr: merged.mung_tr });
         }
+        const n = lastUndrawn(sent);
+        if (n != null) sendUndrawn(coupleId, honeymoonOf(out.categories), n);
         await api.putBudget(coupleId, out);
+        if (n != null) commitUndrawn(coupleId);
         return out;
       },
       done: (ok) => {
@@ -159,7 +172,8 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
     clearTimeout(saveTimer.current);
     timerOn.current = false;
     unregister.current?.();
-    const patch = { before: flushedRef.current || screen(), after: screen() };
+    const patch = { before: flushedRef.current || screen(), after: screen(), undrawn: patchUndrawnRef.current };
+    patchUndrawnRef.current = null;
     flushedRef.current = patch.after;
     enqueueSave(patch);
     saveEnd();
@@ -195,16 +209,20 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
 
   // honeymoon là mục thêm sau (init 0%). Khi user phân bổ honeymoon, rút tương ứng
   // từ reserve (dự phòng) — giữ tổng = budget, không đụng các mục khác. Nếu reserve
-  // không đủ thì kẹp về 0 (UI sẽ cảnh báo vượt).
+  // không đủ thì kẹp về 0 (UI sẽ cảnh báo vượt); phần chưa rút được nhớ lại để lúc giảm không trả dư (T-316 H4).
   const setAmt = (id, amt) =>
     mutate((cs) => {
       const val = Math.max(0, Math.round(amt));
       if (id === 'honeymoon') {
-        const cur = cs.find((c) => c.id === 'honeymoon');
-        const delta = val - amtOf(cur);
+        const { reserve, undrawn } = honeymoonShift({
+          from: amtOf(cs.find((c) => c.id === 'honeymoon')), to: val,
+          r: amtOf(cs.find((c) => c.id === 'reserve')), n: undrawnRef.current,
+        });
+        undrawnRef.current = undrawn;
+        patchUndrawnRef.current = undrawn;
         return cs.map((c) => {
           if (c.id === 'honeymoon') return { ...c, allocated_tr: val };
-          if (c.id === 'reserve') return { ...c, allocated_tr: Math.max(0, amtOf(c) - delta) };
+          if (c.id === 'reserve') return { ...c, allocated_tr: reserve };
           return c;
         });
       }
@@ -223,22 +241,17 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
       color: 'var(--dao-300)', icon: 'plus', items: [], isNew: true,
     }]);
 
+  // Thao tác làm đổi tiền mục con đi qua withItems: Dự toán không thấp hơn tổng mục con tự nhập (T-316 H2).
+  const editItems = (cid, fn) =>
+    mutate((cs) => cs.map((c) => (c.id === cid ? withItems(c, fn(c.items || [])) : c)));
   const setItemAmt = (cid, iid, amt) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: (c.items || []).map((it) => (it.id === iid ? { ...it, amt: Math.max(0, Math.round(amt)) } : it)) }
-      : c)));
+    editItems(cid, (items) => items.map((it) => (it.id === iid ? { ...it, amt: Math.max(0, Math.round(amt)) } : it)));
   const renameItem = (cid, iid, name) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: (c.items || []).map((it) => (it.id === iid ? { ...it, name } : it)) }
-      : c)));
+    editItems(cid, (items) => items.map((it) => (it.id === iid ? { ...it, name } : it)));
   const removeItem = (cid, iid) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: (c.items || []).filter((it) => it.id !== iid) }
-      : c)));
+    editItems(cid, (items) => items.filter((it) => it.id !== iid));
   const addItem = (cid) =>
-    mutate((cs) => cs.map((c) => (c.id === cid
-      ? { ...c, items: [...(c.items || []), { id: 'i' + Date.now(), name: 'Hạng mục con', amt: 0, isNew: true }] }
-      : c)));
+    editItems(cid, (items) => [...items, { id: 'i' + Date.now(), name: 'Hạng mục con', amt: 0, isNew: true }]);
   const itemsTotal = (c) => (c.items || []).reduce((s, it) => s + (it.amt || 0), 0);
 
   return {
