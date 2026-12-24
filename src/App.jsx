@@ -180,6 +180,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   const [conversations, setConversations] = useState([]);
   const [refreshKeys, setRefreshKeys] = useState({ budget: 0, guests: 0, timeline: 0 });
   const [vendorSeed, setVendorSeed] = useState(null);
+  const [bottomDock, setBottomDock] = useState(null); // khối dính đáy: chỗ neo dòng báo của màn Khách mời (T-318)
   const [savedGuests, setSavedGuests] = useState(null); // T-319: số khách vừa lưu ở tab Khách mời, đẩy sang Ngân sách và vendor
   const [chatSession, setChatSession] = useState({
     conversationId: null,
@@ -456,7 +457,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
     null, // chat is now the AI modal — not a screen
     <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} weddingDate={couple.date} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} savedGuests={savedGuests} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
-    <ScreenGuests key={`guests-${refreshKeys.guests}`} me={me} coupleId={coupleId} role={role} active={tab === 4} onCapacitySaved={handleGuestsSaved} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenGuests me={me} coupleId={coupleId} role={role} active={tab === 4} refreshKey={refreshKeys.guests} noticeDock={tab === 4 ? bottomDock : null} onCapacitySaved={handleGuestsSaved} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
   ];
 
   return (
@@ -477,7 +478,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
           </div>
           {/* dính đáy vùng nhìn thấy: khối gợi ý cài (nếu có) ngay trên thanh tab */}
           <VVDebug gap={vvGap} />
-          <div style={{ position: 'sticky', bottom: 'var(--vv-bottom, 0px)', zIndex: 40 }}>
+          <div ref={setBottomDock} style={{ position: 'sticky', bottom: 'var(--vv-bottom, 0px)', zIndex: 40 }}>
             <InstallHint suppressed={obOpen} scrollHidden={hintHidden} />
             <BottomTabBar active={tab} onSelect={navigate} />
           </div>
