@@ -8,6 +8,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Icon } from '../ui/Icon.jsx';
 import { ThreadMark } from '../ui/atoms.jsx';
+import { todayVN, isPastDay } from '../coupleView.js';
+import { parseGuests, GUESTS_ERROR } from '../guestCount.js';
 
 /* ── constants ── */
 const OB_QUICK_CITIES = ['TP.HCM', 'Hà Nội', 'Đà Nẵng'];
@@ -92,7 +94,7 @@ function OBPills({ opts, val, onPick, getVal=(o)=>o, getLabel=(o)=>String(o) }) 
     <div style={{ display:'flex', flexWrap:'wrap', gap:7 }}>
       {opts.map((o,i) => {
         const v = getVal(o);
-        return <button key={i} onClick={() => onPick(v)} style={obPill(val===v)}>{getLabel(o)}</button>;
+        return <button key={i} type="button" onClick={() => onPick(v)} aria-pressed={val===v} style={obPill(val===v)}>{getLabel(o)}</button>;
       })}
     </div>
   );
@@ -122,26 +124,37 @@ function buildCalendar(vy, vm) {
 }
 
 export function OBCalendar({ initD, initM, initY, onCancel, onConfirm }) {
-  const today = new Date();
-  const [vm, setVm] = useState(initM);
-  const [vy, setVy] = useState(initY);
-  const [selD, setSelD] = useState(initD);
-  const [selM, setSelM] = useState(initM);
-  const [selY, setSelY] = useState(initY);
+  // T-319: "hôm nay" theo giờ Việt Nam; lịch không lùi trước tháng hiện tại, ngày đã qua không chọn được.
+  const today = todayVN();
+  const minKey = today.y * 12 + today.m;
+  const initPast = isPastDay(initY, initM, initD);
+  const [vm, setVm] = useState(initPast ? today.m : initM);
+  const [vy, setVy] = useState(initPast ? today.y : initY);
+  const [sel, setSel] = useState(initPast ? null : { d: initD, m: initM, y: initY });
 
-  const years = Array.from({ length: 6 }, (_, i) => today.getFullYear() + i);
+  const lastY = Math.max(today.y + 5, initPast ? 0 : initY);
+  const years = Array.from({ length: lastY - today.y + 1 }, (_, i) => today.y + i);
+  const beforeMin = (y, m) => y * 12 + m < minKey;
+  const view = (y, m) => { // mọi lối đổi tháng/năm đi qua đây: kẹp về tháng hiện tại
+    const past = beforeMin(y, m);
+    setVy(past ? today.y : y); setVm(past ? today.m : m);
+  };
   const stepMonth = dir => {
     let m = vm + dir, y = vy;
     if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; }
-    setVm(m); setVy(y);
+    view(y, m);
   };
+  const offPrevM = beforeMin(vy, vm - 1), offNextM = vm === 12 && vy >= lastY;
+  const offPrevY = beforeMin(vy - 1, vm), offNextY = vy >= lastY;
+  const canPick = !!sel && !isPastDay(sel.y, sel.m, sel.d);
+  const navStyle = (off, fixed) => ({ width:44, height:44, flexShrink:fixed?0:1, display:'flex', alignItems:'center', justifyContent:'center',
+    background:'transparent', border:'none', cursor:off?'default':'pointer', borderRadius:8, opacity:off?0.3:1 });
   const cells = buildCalendar(vy, vm);
-  const isToday = d => d===today.getDate() && vm===today.getMonth()+1 && vy===today.getFullYear();
-  const isSel = d => d===selD && vm===selM && vy===selY;
+  const isToday = d => d===today.d && vm===today.m && vy===today.y;
+  const isSel = d => !!sel && d===sel.d && vm===sel.m && vy===sel.y;
 
   const chev = dir => (
-    <button onClick={() => stepMonth(dir)} aria-label={dir<0?'Tháng trước':'Tháng sau'} style={{ width:44, height:44, display:'flex', alignItems:'center',
-      justifyContent:'center', background:'transparent', border:'none', cursor:'pointer', borderRadius:8, flexShrink:0 }}>
+    <button onClick={() => stepMonth(dir)} disabled={dir<0?offPrevM:offNextM} aria-label={dir<0?'Tháng trước':'Tháng sau'} style={navStyle(dir<0?offPrevM:offNextM, true)}>
       <Icon name={dir<0?'chevron-left':'chevron-right'} size={18} color="var(--ink-500)" sw={2.2}/>
     </button>
   );
@@ -154,7 +167,7 @@ export function OBCalendar({ initD, initM, initY, onCancel, onConfirm }) {
         padding:'7px 30px 7px 13px', cursor:'pointer', outline:'none',
         backgroundImage:`url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23A08070' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")`,
         backgroundRepeat:'no-repeat', backgroundPosition:'right 9px center' }}>
-        {opts.map(o => <option key={o.v} value={o.v}>{o.label}</option>)}
+        {opts.map(o => <option key={o.v} value={o.v} disabled={o.off}>{o.label}</option>)}
       </select>
     </div>
   );
@@ -166,17 +179,15 @@ export function OBCalendar({ initD, initM, initY, onCancel, onConfirm }) {
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:6, padding:'14px 12px 10px' }}>
         <div style={{ display:'flex', alignItems:'center', gap:2 }}>
           {chev(-1)}
-          {drumSel(vm, m => setVm(m), OB_MONTH_SHORT.map((l,i) => ({ v:i+1, label:l })))}
+          {drumSel(vm, m => view(vy, m), OB_MONTH_SHORT.map((l,i) => ({ v:i+1, label:l, off:beforeMin(vy, i+1) })))}
           {chev(1)}
         </div>
         <div style={{ display:'flex', alignItems:'center', gap:2 }}>
-          <button onClick={() => setVy(y => y-1)} aria-label="Năm trước" style={{ width:44, height:44, display:'flex', alignItems:'center',
-            justifyContent:'center', background:'transparent', border:'none', cursor:'pointer' }}>
+          <button onClick={() => view(vy-1, vm)} disabled={offPrevY} aria-label="Năm trước" style={navStyle(offPrevY)}>
             <Icon name="chevron-left" size={18} color="var(--ink-500)" sw={2.2}/>
           </button>
-          {drumSel(vy, y => setVy(y), years.map(y => ({ v:y, label:String(y) })))}
-          <button onClick={() => setVy(y => y+1)} aria-label="Năm sau" style={{ width:44, height:44, display:'flex', alignItems:'center',
-            justifyContent:'center', background:'transparent', border:'none', cursor:'pointer' }}>
+          {drumSel(vy, y => view(y, vm), years.map(y => ({ v:y, label:String(y) })))}
+          <button onClick={() => view(vy+1, vm)} disabled={offNextY} aria-label="Năm sau" style={navStyle(offNextY)}>
             <Icon name="chevron-right" size={18} color="var(--ink-500)" sw={2.2}/>
           </button>
         </div>
@@ -189,22 +200,25 @@ export function OBCalendar({ initD, initM, initY, onCancel, onConfirm }) {
       </div>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(7,1fr)', gap:2, padding:'0 10px 8px' }}>
         {cells.map((c,i) => {
-          const sel = c.cur && isSel(c.day);
+          const on = c.cur && isSel(c.day);
           const tdy = c.cur && isToday(c.day);
+          const past = c.cur && isPastDay(vy, vm, c.day);
+          const pickable = c.cur && !past;
           return (
-            <button key={i} disabled={!c.cur}
-              onClick={() => c.cur && (setSelD(c.day), setSelM(vm), setSelY(vy))}
+            <button key={i} disabled={!pickable}
+              onClick={() => pickable && !isPastDay(vy, vm, c.day) && setSel({ d:c.day, m:vm, y:vy })}
               aria-label={c.cur ? `${c.day} tháng ${vm} năm ${vy}` : undefined}
-              aria-pressed={sel}
+              aria-pressed={on}
               style={{ height:44, display:'flex', alignItems:'center', justifyContent:'center',
-                background:'transparent', border:'none', cursor:c.cur?'pointer':'default', padding:0 }}>
+                background:'transparent', border:'none', cursor:pickable?'pointer':'default', padding:0 }}>
               <span style={{ width:32, height:32, display:'flex', alignItems:'center', justifyContent:'center',
                 borderRadius:'50%', fontFamily:'var(--font-ui)', fontSize:14,
-                fontWeight: sel?700:(tdy?700:500),
-                color: sel ? '#fff' : (!c.cur ? 'var(--ink-200)' : (tdy ? 'var(--son-600)' : 'var(--ink-800)')),
-                background: sel ? 'var(--son-500)' : 'transparent',
-                border: (tdy && !sel) ? '1.5px solid var(--son-400)' : '1.5px solid transparent',
-                boxShadow: sel ? '0 2px 8px rgba(168,50,70,.3)' : 'none', transition:'all .1s ease' }}>
+                fontWeight: on?700:(tdy?700:500),
+                color: on ? '#fff' : (!c.cur ? 'var(--ink-200)' : (tdy ? 'var(--son-600)' : (past ? 'var(--ink-300)' : 'var(--ink-900)'))),
+                opacity: past ? 0.4 : 1,
+                background: on ? 'var(--son-500)' : 'transparent',
+                border: (tdy && !on) ? '1.5px solid var(--son-400)' : '1.5px solid transparent',
+                boxShadow: on ? '0 2px 8px rgba(168,50,70,.3)' : 'none', transition:'all .1s ease' }}>
                 {c.day}
               </span>
             </button>
@@ -217,9 +231,9 @@ export function OBCalendar({ initD, initM, initY, onCancel, onConfirm }) {
           color:'var(--ink-500)', background:'transparent', border:'none', cursor:'pointer', padding:'13px 16px', minHeight:44, borderRadius:'var(--r-pill)' }}>
           Huỷ
         </button>
-        <button onClick={() => onConfirm(selD, selM, selY)} style={{ fontFamily:'var(--font-ui)', fontSize:13.5, fontWeight:700,
-          color:'#fff', background:'var(--son-500)', border:'none', cursor:'pointer', padding:'13px 20px', minHeight:44,
-          borderRadius:'var(--r-pill)', boxShadow:'0 2px 10px rgba(168,50,70,.3)' }}>
+        <button disabled={!canPick} onClick={() => sel && !isPastDay(sel.y, sel.m, sel.d) && onConfirm(sel.d, sel.m, sel.y)} style={{ fontFamily:'var(--font-ui)', fontSize:13.5, fontWeight:700,
+          color:canPick?'#fff':'var(--ink-400)', background:canPick?'var(--son-500)':'var(--line-200)', border:'none', cursor:canPick?'pointer':'not-allowed', padding:'13px 20px', minHeight:44,
+          borderRadius:'var(--r-pill)', boxShadow:canPick?'0 2px 10px rgba(168,50,70,.3)':'none' }}>
           Chọn
         </button>
       </div>
@@ -469,7 +483,11 @@ function OBStep1({ data, set, onNext }) {
 /* ══════════════════════════════════════════
    STEP 2 · Wedding plan
 ═══════════════════════════════════════════ */
-function OBStep2({ data, set, onBack, onNext }) {
+function OBStep2({ data, set, guestText, onGuestText, onBack, onNext }) {
+  const datePast = isPastDay(data.weddingY, data.weddingM, data.weddingD);
+  const guests = parseGuests(guestText);
+  const ready = !datePast && guests !== null;
+  const warn = { fontFamily:'var(--font-ui)', fontSize:13, color:'var(--son-600)', marginTop:8, lineHeight:1.5 };
   return (
     <>
       <div style={{ flexShrink:0, padding:'0 20px 14px', display:'flex', alignItems:'flex-end', gap:2 }}>
@@ -495,6 +513,7 @@ function OBStep2({ data, set, onBack, onNext }) {
       <div style={{ flex:1, overflowY:'auto', padding:'16px 16px', display:'flex', flexDirection:'column', gap:18 }}>
         <OBSection label="Ngày cưới dự kiến" icon="calendar-heart">
           <OBDatePicker weddingD={data.weddingD} weddingM={data.weddingM} weddingY={data.weddingY} set={set}/>
+          {datePast && <div role="alert" style={warn}>Ngày cưới đã qua. Chọn ngày từ hôm nay trở đi.</div>}
         </OBSection>
         <OBSection label="Tổ chức tại" icon="map-pin">
           <OBCityPicker city={data.city} set={set}/>
@@ -504,21 +523,25 @@ function OBStep2({ data, set, onBack, onNext }) {
             getVal={o => o.val} getLabel={o => o.label}/>
         </OBSection>
         <OBSection label="Số khách dự kiến" icon="users-round">
-          <OBPills opts={OB_GUESTS} val={data.guests} onPick={v => set('guests',v)}
-            getLabel={v => v>=500?'500+':String(v)}/>
+          <input type="text" inputMode="numeric" aria-label="Số khách dự kiến" aria-invalid={guests === null}
+            value={guestText} onChange={e => onGuestText(e.target.value)}
+            style={{ width:'100%', boxSizing:'border-box', marginBottom:9, fontFamily:'var(--font-body)', fontSize:16, fontWeight:600,
+              color:'var(--ink-900)', background:'var(--card)', border:'1.5px solid var(--line-200)', borderRadius:'var(--r-md)', padding:'12px 14px' }}/>
+          <OBPills opts={OB_GUESTS} val={guests} onPick={v => onGuestText(String(v))}/>
+          {guests === null && <div role="alert" style={warn}>{GUESTS_ERROR}</div>}
         </OBSection>
       </div>
 
       <div style={{ flexShrink:0, borderTop:'1px solid var(--line-100)', padding:'12px 20px 20px',
         display:'flex', flexDirection:'column', gap:8 }}>
-        <button onClick={onNext}
+        <button onClick={() => ready && onNext()} disabled={!ready}
           style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:8,
             fontFamily:'var(--font-ui)', fontSize:16, fontWeight:700,
-            color:'#fff', background:'var(--son-500)',
-            border:'none', borderRadius:'var(--r-pill)', padding:'14px 0', cursor:'pointer',
-            boxShadow:'0 4px 18px rgba(168,50,70,.35)' }}>
+            color:ready?'#fff':'var(--ink-400)', background:ready?'var(--son-500)':'var(--line-200)',
+            border:'none', borderRadius:'var(--r-pill)', padding:'14px 0', cursor:ready?'pointer':'not-allowed',
+            boxShadow:ready?'0 4px 18px rgba(168,50,70,.35)':'none' }}>
           Tiếp theo
-          <Icon name="arrow-right" size={17} color="#fff" sw={2.2}/>
+          <Icon name="arrow-right" size={17} color={ready?'#fff':'var(--ink-400)'} sw={2.2}/>
         </button>
         <button onClick={onBack}
           style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:5,
@@ -732,8 +755,11 @@ export function Onboarding({ open, onDone, start }) {
   const [data, setData] = useState({ ...OB_DEFAULTS });
   const [likes, setLikes] = useState(new Set());
   const [shown, setShown] = useState(false);
+  // Chữ đang gõ trong ô số khách (giữ nguyên văn); data.guests chỉ nhận giá trị hợp lệ.
+  const [guestText, setGuestText] = useState(String(OB_DEFAULTS.guests));
 
   const set = (k, v) => setData(d => ({ ...d, [k]:v }));
+  const onGuestText = (v) => { setGuestText(v); const n = parseGuests(v); if (n !== null) set('guests', n); };
   const toggle = id => setLikes(s => { const n = new Set(s); n.has(id)?n.delete(id):n.add(id); return n; });
 
   useEffect(() => {
@@ -744,7 +770,7 @@ export function Onboarding({ open, onDone, start }) {
   }, [open]);
 
   useEffect(() => {
-    if (open) { setStep(start?.step || 'welcome'); setData(seedFrom(start?.seed)); setLikes(new Set()); setSaveErr(false); }
+    if (open) { const seeded = seedFrom(start?.seed); setStep(start?.step || 'welcome'); setData(seeded); setGuestText(String(seeded.guests)); setLikes(new Set()); setSaveErr(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -763,6 +789,8 @@ export function Onboarding({ open, onDone, start }) {
 
   const finish = async p => {
     if (savingRef.current) return; // bấm đôi: không thêm lời gọi nào
+    // T-319 H2: không bao giờ lưu ngày đã qua (nháp cũ) — về bước 2, giữ nguyên các thông tin khác.
+    if (isPastDay(data.weddingY, data.weddingM, data.weddingD)) { setSaveErr(false); setStep(2); return; }
     savingRef.current = true;
     try { localStorage.setItem('th_style', JSON.stringify(p)); } catch(_) {}
     lastProfile.current = p; setSaving(true); setSaveErr(false);
@@ -797,7 +825,7 @@ export function Onboarding({ open, onDone, start }) {
         {saving && <div style={{ flexShrink:0, padding:'8px 20px' }}>Đang lưu…</div>}
         {step==='welcome' && <OBWelcome onStart={() => setStep(1)}/>}
         {step===1 && <OBStep1 data={data} set={set} onNext={() => setStep(2)}/>}
-        {step===2 && <OBStep2 data={data} set={set} onBack={() => setStep(1)} onNext={goToStyle}/>}
+        {step===2 && <OBStep2 data={data} set={set} guestText={guestText} onGuestText={onGuestText} onBack={() => setStep(1)} onNext={goToStyle}/>}
         {step==='grid' && (
           <OBStep3Grid
             likes={likes} toggle={toggle}
