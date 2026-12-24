@@ -12,6 +12,10 @@ const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN || 'dev';
 import { uuidV4 } from './uuid.js';
 import { saveBegin, saveEnd } from './pendingWrites.js';
 
+// T-336: nghe mọi lần đọc được ngân sách (để đối chiếu lần bấm vendor còn dở từ lần mở trước).
+const budgetReaders = new Set();
+export const onBudgetRead = (fn) => { budgetReaders.add(fn); return () => budgetReaders.delete(fn); };
+
 const GUEST_TOKEN_KEY = 'th_guest_token';
 const GUEST_RE = /^guest_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const isValidGuestToken = (t) => typeof t === 'string' && GUEST_RE.test(t);
@@ -175,7 +179,10 @@ export const api = {
   getSummary: (coupleId) => req('GET', `/api/couples/${coupleId}/summary`),
 
   // ── Budget ─────────────────────────────────────────────────────────────────
-  getBudget: (coupleId) => reqOrNull('GET', `/api/couples/${coupleId}/budget`),
+  getBudget: (coupleId) => reqOrNull('GET', `/api/couples/${coupleId}/budget`).then((doc) => {
+    if (doc?.categories) budgetReaders.forEach((fn) => { try { fn(coupleId, doc); } catch (e) { console.error(e); } });
+    return doc;
+  }),
   // T-319: lần ghi ngân sách không mang số khách. Số khách chỉ ghi qua hồ sơ (onboarding, tab Khách mời); nếu gửi kèm, một lần ghi tới muộn
   // hay một màn cũ sẽ được máy chủ coi là đổi số khách và đè số mới. Thiếu `guests` thì máy chủ đọc số khách từ hồ sơ.
   putBudget: (coupleId, body) => req('PUT', `/api/couples/${coupleId}/budget`, { ...body, guests: undefined }),

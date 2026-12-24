@@ -88,6 +88,8 @@ export function useBudget(coupleId = null, initial = [], refreshKey = 0, savedGu
     if (flushedRef.current) flushedRef.current = { ...flushedRef.current, guests: savedGuests.n };
   }, [savedGuests]);
 
+  useEffect(() => queue.addDirty(() => unsavedRef.current.length > 0), [queue]);
+
   const screen = () => toPayload(catsRef.current, metaRef.current);
   const setCats = (next) => { catsRef.current = next; setCatsState(next); };
 
