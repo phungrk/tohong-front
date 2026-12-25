@@ -39,20 +39,28 @@ export function rangeTr(min, max) {
 // vendor đã lưu từ trước không có trường này thì dùng priceTotal.
 export const shownMin = (v) => (v && 'priceShown' in v ? v.priceShown : (v?.priceTotal ?? v?.price));
 
+// T-312: giá đoán (back đánh dấu price_basis) luôn kèm "(ước tính)"; "Chưa có giá" thì không.
+export const ESTIMATE_SUFFIX = '(ước tính)';
+export const isEstimateBasis = (basis) => basis === 'estimate_category' || basis === 'estimate_default';
+export const withEstimate = (text, basis) => (isEstimateBasis(basis) ? `${text} ${ESTIMATE_SUFFIX}` : text);
+
+// Loại giá của vendor đã lưu: theo lúc lưu; bản ghi lưu từ trước (không có trường priceBasis) thì theo loại giá hiện tại của back (info).
+export const savedPriceBasis = (v, info) => (v && 'priceBasis' in v ? v.priceBasis : info?.price_basis);
+
 // T-301: MỘT chữ giá cho một vendor ở mọi chỗ cặp đôi thấy giá riêng của vendor đó.
 // "5tr–16,2tr" | "4tr" (hai đầu cùng chữ) | "Đến 7tr" (chỉ đầu trên) | "Từ 3tr" (chỉ đầu dưới) | "Chưa có giá"; nhà hàng theo bàn thêm "/bàn" ở cuối.
-export function vendorPriceText(v, perTable = !!v?.perTable) {
+export function vendorPriceText(v, perTable = !!v?.perTable, basis = v?.priceBasis) {
   const a = shownMin(v);
   const b = v?.priceMax;
   const noA = emptyPrice(a);
   const noB = emptyPrice(b);
   if (noA && noB) return 'Chưa có giá';
   const unit = perTable ? '/bàn' : '';
-  if (noA) return `Đến ${fmtTr(b)}tr${unit}`;
-  if (noB) return `Từ ${fmtTr(a)}tr${unit}`;
+  if (noA) return withEstimate(`Đến ${fmtTr(b)}tr${unit}`, basis);
+  if (noB) return withEstimate(`Từ ${fmtTr(a)}tr${unit}`, basis);
   const fa = fmtTr(a);
   const fb = fmtTr(b);
-  return fa === fb ? `${fa}tr${unit}` : `${fa}tr–${fb}tr${unit}`;
+  return withEstimate(fa === fb ? `${fa}tr${unit}` : `${fa}tr–${fb}tr${unit}`, basis);
 }
 
 // T-301: số tiền ghi vào khoản khi chốt vendor không phải nhà hàng: trung điểm của khoảng giá, làm tròn một lần
