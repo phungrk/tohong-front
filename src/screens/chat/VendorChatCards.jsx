@@ -13,7 +13,7 @@ import { CAT_FALLBACK_GRAD, GENERIC_FALLBACK_GRAD, cssBg, usablePhotos } from '.
 import { PhotoCredit } from '../../ui/PhotoCredit.jsx';
 import { readSavedSig, sameSig, sigLabel } from '../../budget/savedBudgetSig.js';
 import { useVendorBackgrounds } from '../../vendorImages.js';
-import { topAllOver } from './listHead.js';
+import { topAllOver, mixedSummary } from './listHead.js';
 import { VendorIllustration } from '../../vendorIllustrations.jsx';
 
 const VCMP_MAX = 5; // anchor + tối đa 4 vendor khác trong bảng so sánh
@@ -332,6 +332,7 @@ export function VMatchChatCard({ catId, sig }) {
   const visibleVendors = vendors ? (expanded ? vendors : vendors.slice(0, 5)) : [];
   const bestIdx = visibleVendors.findIndex((v) => !v.over); // dải "PHÙ HỢP NHẤT": nơi không vượt đầu tiên
   const topOver = !noFit && topAllOver(vendors); // T-329: 5 hàng đầu đều vượt => không gọi danh sách là "phù hợp"
+  const summaryText = mixedSummary(vendors) ?? whyThoseVendors; // T-341
   const showExpandBtn = showCards && !moreBlocked && vendors !== null && !expanded && (hasMore || vendors.length > 5);
   const showCollapseBtn = showCards && expanded;
 
@@ -499,8 +500,8 @@ export function VMatchChatCard({ catId, sig }) {
         )}
 
         {/* moved intro: show whyThoseVendors under the vendor list */}
-        {whyThoseVendors && !noFit && !topOver && vendors?.length > 0 && (
-          <Typewriter text={whyThoseVendors} borderBottom={false}
+        {summaryText && !noFit && !topOver && vendors?.length > 0 && (
+          <Typewriter text={summaryText} borderBottom={false}
             onDone={() => { /* no-op: already showing cards */ }} />
         )}
 
