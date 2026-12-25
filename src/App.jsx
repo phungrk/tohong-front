@@ -174,12 +174,14 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
 
   const [coupleId, setCoupleId] = useState(null);
   // Hồ sơ cặp đôi cho menu trái và Kế hoạch: lấy từ summary của Trang chủ, đổi theo khi đổi ngày cưới (T-290). Chưa tải thì rỗng.
-  const [couple, setCouple] = useState({ bride: null, groom: null, date: null });
+  const [couple, setCouple] = useState({ bride: null, groom: null, date: undefined }); // date undefined = chưa biết, null = chưa có ngày
   const handleCoupleLoaded = useCallback((c) => setCouple((prev) => ({ ...prev, ...c })), []);
   const [role, setRole] = useState(null); // vai trò trong couple (owner | member | viewer), từ /api/me
   const [conversations, setConversations] = useState([]);
   const [refreshKeys, setRefreshKeys] = useState({ budget: 0, guests: 0, timeline: 0 });
   const [vendorSeed, setVendorSeed] = useState(null);
+  const [prepSignal, setPrepSignal] = useState(0); // "Sắp tới" mở Kế hoạch đúng thẻ "Chuẩn bị" (T-321)
+  const [bottomDock, setBottomDock] = useState(null); // khối dính đáy: chỗ neo dòng báo của màn Kế hoạch (T-320) và Khách mời (T-318)
   const [savedGuests, setSavedGuests] = useState(null); // T-319: số khách vừa lưu ở tab Khách mời, đẩy sang Ngân sách và vendor
   const [chatSession, setChatSession] = useState({
     conversationId: null,
@@ -431,6 +433,8 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
     goTab(i);
   };
 
+  const openPlanPrep = () => { setPrepSignal((n) => n + 1); navigate(2); };
+
   const ACTION_REFRESH_MAP = {
     add_guest: 'guests',
     update_guest_status: 'guests',
@@ -452,11 +456,11 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   }, [handleProfileEdited]);
 
   const screens = [
-    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} savedGuests={savedGuests} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenDashboard key={`home-${refreshKeys.home || 0}`} me={me} coupleId={coupleId} role={role} active={tab === 0} savedGuests={savedGuests} onCoupleLoaded={handleCoupleLoaded} onProfileChanged={handleProfileEdited} navigate={navigate} onOpenPlan={openPlanPrep} planKey={refreshKeys.timeline} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     null, // chat is now the AI modal — not a screen
-    <ScreenTimeline key={`timeline-${refreshKeys.timeline}`} me={me} coupleId={coupleId} weddingDate={couple.date} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenTimeline me={me} coupleId={coupleId} weddingDate={couple.date} refreshKey={refreshKeys.timeline} prepSignal={prepSignal} noticeDock={tab === 2 ? bottomDock : null} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
     <ScreenBudget me={me} coupleId={coupleId} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} refreshKey={refreshKeys.budget} savedGuests={savedGuests} openCatId={budgetOpenCatId} onOpenCat={(id) => { remember(); if (!id) { closeSubpage(); return; } startFresh(buildHash(3, id)); openCategory(id); }} onCatMissing={dropMissingCategory} onOpenVendorChat={openAIVendor} />,
-    <ScreenGuests key={`guests-${refreshKeys.guests}`} me={me} coupleId={coupleId} role={role} active={tab === 4} onCapacitySaved={handleGuestsSaved} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
+    <ScreenGuests me={me} coupleId={coupleId} role={role} active={tab === 4} refreshKey={refreshKeys.guests} noticeDock={tab === 4 ? bottomDock : null} onCapacitySaved={handleGuestsSaved} navigate={navigate} onMenuOpen={() => setDrawer(true)} onOpenAI={() => openAI()} />,
   ];
 
   return (
@@ -477,7 +481,7 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
           </div>
           {/* dính đáy vùng nhìn thấy: khối gợi ý cài (nếu có) ngay trên thanh tab */}
           <VVDebug gap={vvGap} />
-          <div style={{ position: 'sticky', bottom: 'var(--vv-bottom, 0px)', zIndex: 40 }}>
+          <div ref={setBottomDock} style={{ position: 'sticky', bottom: 'var(--vv-bottom, 0px)', zIndex: 40 }}>
             <InstallHint suppressed={obOpen} scrollHidden={hintHidden} />
             <BottomTabBar active={tab} onSelect={navigate} />
           </div>

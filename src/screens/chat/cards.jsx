@@ -3,6 +3,8 @@ import { Icon } from '../../ui/Icon.jsx';
 import { EditAmount } from '../../ui/atoms.jsx';
 import { fmtTr } from '../../ui/priceText.js';
 import { api } from '../../api.js';
+import { applyOp } from '../../planOps.js';
+import { writeOnLatest } from '../../planStore.js';
 
 export function CardShell({ children, gold = false }) {
   return (
@@ -185,14 +187,11 @@ export function TimelineCard({ coupleId }) {
   }, [coupleId]);
 
   const toggle = (id) => {
-    setDoc((current) => {
-      const next = {
-        ...current,
-        rundown: current.rundown.map((step) => step.id === id ? { ...step, done: !step.done } : step),
-      };
-      if (coupleId) api.putTimeline(coupleId, next).catch(() => {});
-      return next;
-    });
+    const step = doc.rundown.find((s) => s.id === id);
+    if (!step) return;
+    const op = { list: 'run', id, patch: { done: !step.done } };
+    setDoc((current) => applyOp(current, op));
+    if (coupleId) writeOnLatest(coupleId, op).catch(() => {});
   };
   const doneN = steps.filter((s) => s.done).length;
   const date = summary?.profile?.wedding_date
@@ -267,16 +266,11 @@ export function ChecklistCard({ coupleId }) {
   }, [coupleId]);
 
   const toggle = (phaseId, id) => {
-    setDoc((current) => {
-      const next = {
-        ...current,
-        phases: current.phases.map((phase) => phase.id === phaseId
-          ? { ...phase, tasks: (phase.tasks || []).map((task) => task.id === id ? { ...task, done: !task.done } : task) }
-          : phase),
-      };
-      if (coupleId) api.putTimeline(coupleId, next).catch(() => {});
-      return next;
-    });
+    const task = doc.phases.find((p) => p.id === phaseId)?.tasks?.find((t) => t.id === id);
+    if (!task) return;
+    const op = { list: 'task', phId: phaseId, id, patch: { done: !task.done } };
+    setDoc((current) => applyOp(current, op));
+    if (coupleId) writeOnLatest(coupleId, op).catch(() => {});
   };
   const doneN = items.filter((x) => x.done).length;
   const pct = items.length ? Math.round((doneN / items.length) * 100) : 0;
