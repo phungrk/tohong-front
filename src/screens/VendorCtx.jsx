@@ -1,8 +1,9 @@
 import { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { api } from '../api.js';
+import { api, onBudgetRead } from '../api.js';
 import { track } from '../analytics.js';
 import { confirmedAmount } from '../journey.js';
-import { budgetQueue } from '../budget/writeQueue.js';
+import { budgetQueue, pageLeaving } from '../budget/writeQueue.js';
+import { readMarks, writeMark, judgePresses, goneIds, assumeUnsaved } from '../budget/pressMarks.js';
 import { settleChain, settledCat } from '../budget/vendorChain.js';
 
 // Cùng danh sách + thứ tự với BUDGET_TEMPLATE (edge/lib/budgetCategories.js), trừ "reserve"
@@ -50,6 +51,9 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
   const failedRef = useRef(new Map());
   const [failedOps, setFailedOps] = useState([]);
   const seqRef = useRef(0);
+  // T-336: nạp lúc mở. staleRef = chuỗi còn dở từ trước, chờ đối chiếu với máy chủ; lateRef = "Chốt" có thể được lưu muộn.
+  const staleRef = useRef(new Map());
+  const lateRef = useRef(new Map());
   const syncRef = useRef(onBudgetSync);
   useEffect(() => { syncRef.current = onBudgetSync; });
   const [budgetCats, setBudgetCats] = useState({}); // catId → allocated_tr, từ ngân sách thật
@@ -59,7 +63,17 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
   // Load persisted state when coupleId becomes available
   useEffect(() => {
     if (!coupleId) return;
-    setSaved(loadSaved(coupleId));
+    const loaded = loadSaved(coupleId);
+    const marks = readMarks(coupleId);
+    lateRef.current = new Map(Object.entries(marks.late));
+    staleRef.current = new Map(Object.entries(marks.pending).map(([catId, m]) => {
+      const chain = { ...m, presses: m.presses.map((p) => ({ ...p, stale: true })) };
+      seqRef.current = Math.max(seqRef.current, ...chain.presses.map((p) => p.seq));
+      // Chưa đối chiếu được thì không hiện vendor chưa chắc đã lưu là đã chốt.
+      loaded[catId] = settledCat(loaded[catId] || EMPTY_CAT, chain.baseList, assumeUnsaved(chain).confirmed);
+      return [catId, chain];
+    }));
+    setSaved(loaded);
   }, [coupleId]);
 
   // Load real per-category budget (đồng bộ số tr hiển thị với màn Ngân sách)
@@ -114,6 +128,46 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
 
   const showFailed = () => setFailedOps([...failedRef.current.values()].sort((a, b) => a.seq - b.seq));
 
+  // Chuỗi đã có kết quả: đưa danh sách về đúng kết quả đó và báo phần chưa lưu (T-334).
+  const applySettled = (catId, chain) => {
+    const { confirmed, failed } = settleChain(chain);
+    const gone = goneIds(chain.presses);
+    setSaved((prev) => {
+      const cur = prev[catId] || EMPTY_CAT;
+      const list = cur.shortlisted.filter((v) => !gone.includes(v.id));
+      return { ...prev, [catId]: settledCat({ ...cur, shortlisted: list }, chain.baseList, confirmed) };
+    });
+    if (failed) failedRef.current.set(catId, { ...failed, catId, retrying: false });
+    else failedRef.current.delete(catId);
+    showFailed();
+  };
+
+  const forgetLate = (catId) => {
+    lateRef.current.delete(catId);
+    writeMark(coupleId, 'late', catId, null);
+  };
+
+  // T-336: mỗi lần đọc được ngân sách, đối chiếu phần còn dở từ lần mở trước. Chỉ sửa trên máy, không ghi máy chủ.
+  const reconcile = (id, doc) => {
+    if (id !== coupleId) return;
+    [...staleRef.current].forEach(([catId, stale]) => {
+      staleRef.current.delete(catId);
+      const late = judgePresses(doc, catId, stale.presses);
+      if (chainsRef.current.has(catId)) return; // đã bấm tiếp: chuỗi mới mang theo các lần này và tự kết
+      writeMark(coupleId, 'pending', catId, null);
+      if (late) writeMark(coupleId, 'late', catId, late);
+      applySettled(catId, stale);
+    });
+    lateRef.current.forEach((vendor, catId) => {
+      const held = (doc.categories || []).find((c) => c.id === catId)?.items?.some((it) => it.id === `vendor_${vendor.id}`);
+      if (!held || chainsRef.current.has(catId) || savedRef.current[catId]?.confirmed?.id === vendor.id) return;
+      setSaved((prev) => ({ ...prev, [catId]: settledCat(prev[catId] || EMPTY_CAT, [vendor], vendor) }));
+    });
+  };
+  const reconcileRef = useRef(reconcile);
+  useEffect(() => { reconcileRef.current = reconcile; });
+  useEffect(() => onBudgetRead((id, doc) => reconcileRef.current(id, doc)), []);
+
   // Xếp một lần bấm vào hàng. press = { id, add, active, unlist, removeIds }; cur = hạng mục trên màn ngay trước lần bấm.
   const pushVendorOp = (catId, cur, press) => {
     if (!coupleId) return;
@@ -121,27 +175,38 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
     queue.flush(); // sửa trên màn đang chờ gộp được bấm trước thì ghi trước
     let chain = chainsRef.current.get(catId);
     if (!chain) {
-      chain = { base: cur.confirmed, baseList: cur.shortlisted, presses: [], left: 0 };
+      const stale = staleRef.current.get(catId);
+      chain = stale
+        ? { base: stale.base, baseList: stale.baseList, presses: [...stale.presses], left: 0 }
+        : { base: cur.confirmed, baseList: cur.shortlisted, presses: [], left: 0 };
       chainsRef.current.set(catId, chain);
     }
     chain.presses.push(press);
     chain.left += 1;
+    const mark = () => writeMark(coupleId, 'pending', catId, { base: chain.base, baseList: chain.baseList, presses: chain.presses });
+    mark();
+    forgetLate(catId);
     const key = (id) => `${catId}/vendor_${id}`;
     queue.push({
       hides: press.add ? [] : press.removeIds.map(key),
       shows: press.add ? key(press.add.id) : undefined,
       run: () => writeBudgetItem(catId, press),
       done: (ok) => {
+        if (!ok && pageLeaving()) return; // trình duyệt huỷ yêu cầu vì rời trang: giữ dấu cho lần mở lại
         press.ok = ok;
         if (ok) syncRef.current?.();
         chain.left -= 1;
-        if (chain.left) return; // còn lần bấm sau đang chờ: màn giữ như đã bấm
+        if (chain.left) { mark(); return; } // còn lần bấm sau đang chờ: màn giữ như đã bấm
         chainsRef.current.delete(catId);
-        const { confirmed, failed } = settleChain(chain);
-        setSaved((prev) => ({ ...prev, [catId]: settledCat(prev[catId] || EMPTY_CAT, chain.baseList, confirmed) }));
-        if (failed) failedRef.current.set(catId, { ...failed, catId, retrying: false });
-        else failedRef.current.delete(catId);
-        showFailed();
+        // Lần dở từ trước vẫn chưa đối chiếu được (không đọc được ngân sách): giữ dấu.
+        if (chain.presses.some((p) => p.stale && p.ok === undefined)) {
+          staleRef.current.set(catId, chain);
+          mark();
+        } else {
+          staleRef.current.delete(catId);
+          writeMark(coupleId, 'pending', catId, null);
+        }
+        applySettled(catId, chain);
       },
     });
   };
@@ -151,7 +216,8 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
     setSaved((prev) => ({ ...prev, [catId]: after }));
     failedRef.current.delete(catId);
     showFailed();
-    const chain = chainsRef.current.get(catId);
+    forgetLate(catId);
+    const chain = chainsRef.current.get(catId) || staleRef.current.get(catId);
     const active = before.confirmed?.id === id;
     // Vendor không đang chốt, cũng không nằm trong lần ghi nào đang chờ: ngân sách không có gì phải đổi.
     if (!add && !active && chain?.base?.id !== id && !chain?.presses.some((p) => p.id === id)) return;

@@ -17,7 +17,7 @@
     "test:price-text": "node --test scripts/test-price-text.mjs",
     "test:list-head": "node --test scripts/test-list-head.mjs",
     "test:upcoming": "node --test scripts/test-upcoming.mjs",
-    "test:budget": "node --test scripts/test-merge-budget.mjs scripts/test-saved-budget-sig.mjs scripts/test-budget-baseline.mjs scripts/test-budget-queue.mjs scripts/test-vendor-chain.mjs scripts/test-budget-rules.mjs"
+    "test:budget": "node --test scripts/test-merge-budget.mjs scripts/test-saved-budget-sig.mjs scripts/test-budget-baseline.mjs scripts/test-budget-queue.mjs scripts/test-vendor-chain.mjs scripts/test-budget-rules.mjs scripts/test-press-marks.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.99.0",
