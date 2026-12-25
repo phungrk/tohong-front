@@ -10,8 +10,10 @@ import { useShowAfter, SkelRegion, SkelHold, LoadError } from '../ui/Skel.jsx';
 import { track } from '../analytics.js';
 import { InviteSheet } from './InviteSheet.jsx';
 import { useVendorCtx, VENDOR_CATEGORIES } from './VendorCtx.jsx';
-import { whenSaved } from '../pendingWrites.js';
+import { whenSaved, onAllSaved } from '../pendingWrites.js';
 import { daysUntilVN, todayVN, isPastDay } from '../coupleView.js';
+import { isSavedPlan, dueText, pickUpcoming } from '../upcoming.js';
+import { viewPhases } from '../planPhases.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -22,7 +24,6 @@ const EMPTY = {
   guests: { yes: 0, pending: 0, no: 0, total: 0, capacity: 0 },
   timeline: { done: 0, total: 0 },
   vendors: { confirmed: 0, shortlisted: 0, empty: 0, total: 0, category_ids: null },
-  upcoming: [],
 };
 
 function fmtDate(iso) {
@@ -154,24 +155,78 @@ function DBTile({ icon, color, label, main, sub, children, onClick }) {
   );
 }
 
-function DBUpcoming({ item, onClick }) {
-  const urgColor = item.weeks <= 3 ? '#b45309' : 'var(--ink-400)';
+const UP_CARD = { background: 'var(--card)', border: '1px solid var(--line-100)', borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-xs)', padding: '0 14px' };
+const UP_ROW = { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', width: '100%', background: 'none', border: 'none', textAlign: 'left', font: 'inherit', cursor: 'pointer' };
+const UP_LINE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+
+function DBUpcomingRow({ item, due, isLast, onClick }) {
   return (
-    <button type="button" onClick={onClick} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0',
-      borderBottom: '1px solid var(--line-100)', cursor: onClick ? 'pointer' : 'default',
-      width: '100%', background: 'none', border: 'none', borderBottomWidth: 1, borderBottomStyle: 'solid', borderBottomColor: 'var(--line-100)',
-      textAlign: 'left', font: 'inherit' }}>
-      <span style={{ width: 28, height: 28, borderRadius: 'var(--r-sm)', flexShrink: 0, background: item.catColor + '18',
+    <button type="button" onClick={onClick} style={{ ...UP_ROW, borderBottom: isLast ? 'none' : '1px solid var(--line-100)' }}>
+      <span style={{ width: 28, height: 28, borderRadius: 'var(--r-sm)', flexShrink: 0, background: 'var(--son-50)',
         display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={item.catIcon} size={14} color={item.catColor} />
+        <Icon name="list-checks" size={14} color="var(--dao-400)" />
       </span>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: 16, fontWeight: 600, color: 'var(--ink-900)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.task}</div>
-        <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)', marginTop: 1 }}>{item.cat}</div>
-      </div>
-      <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: urgColor, flexShrink: 0 }}>còn {item.weeks} tuần</span>
+      <span style={{ flex: 1, minWidth: 0, display: 'block' }}>
+        <span style={{ ...UP_LINE, display: 'block', fontFamily: 'var(--font-body)', fontSize: 16, fontWeight: 600, color: 'var(--ink-900)' }}>{item.task}</span>
+        <span style={{ ...UP_LINE, display: 'block', fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)', marginTop: 1 }}>{item.phase}</span>
+      </span>
+      {due && <span style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: due.soon ? '#b45309' : 'var(--ink-400)', flexShrink: 0 }}>{due.text}</span>}
       <Icon name="chevron-right" size={14} color="var(--ink-300)" />
     </button>
+  );
+}
+
+// Đọc kế hoạch đã lưu cho "Sắp tới" (chỉ GET, T-321). Đọc lại mỗi lần về Trang chủ, khi chat vừa thêm việc và khi hàng ghi vừa cạn
+// (gồm lần app tự lưu kế hoạch đầu tiên). null = đang đọc lần đầu.
+function useSavedPlan(coupleId, active, planKey) {
+  const [plan, setPlan] = useState(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!coupleId || !active) return undefined;
+    let cancelled = false;
+    let latest = 0; // chỉ nhận kết quả của lần đọc mới nhất
+    const read = () => {
+      const mine = ++latest;
+      const accept = (next) => { if (!cancelled && mine === latest) setPlan({ coupleId, ...next }); };
+      Promise.race([whenSaved(), new Promise((r) => setTimeout(r, 2500))])
+        .then(() => api.getTimeline(coupleId))
+        .then((doc) => accept({ doc }))
+        .catch(() => accept({ failed: true }));
+    };
+    read();
+    const off = onAllSaved(read);
+    return () => { cancelled = true; off(); };
+  }, [coupleId, active, planKey, tries]);
+  const retry = () => { setPlan(null); setTries((n) => n + 1); };
+  return [plan?.coupleId === coupleId ? plan : null, retry];
+}
+
+function DBUpcoming({ plan, weddingDate, onRetry, onOpen }) {
+  if (!plan) return null;
+  const saved = isSavedPlan(plan.doc);
+  // cùng giai đoạn "Đang làm" với tab Kế hoạch (T-320 H10)
+  const items = saved ? pickUpcoming(viewPhases(plan.doc.phases || [], weddingDate)) : [];
+  if (!plan.failed && saved && items.length === 0) return null;
+  return (
+    <div>
+      <div className="ds-label" style={{ marginBottom: 6 }}>Sắp tới</div>
+      <div style={UP_CARD}>
+        {plan.failed ? (
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 0' }}>
+            <span style={{ fontFamily: 'var(--font-body)', fontSize: 16, color: 'var(--ink-500)' }}>Không tải được việc sắp tới</span>
+            <button type="button" onClick={onRetry} style={{ fontFamily: 'var(--font-ui)', fontSize: 13.5, fontWeight: 600, color: 'var(--son-600)', flexShrink: 0,
+              background: 'transparent', border: '1.5px solid var(--son-200)', borderRadius: 'var(--r-pill)', padding: '9px 18px', cursor: 'pointer' }}>Thử lại</button>
+          </div>
+        ) : !saved ? (
+          <button type="button" onClick={onOpen} style={UP_ROW}>
+            <span style={{ flex: 1, fontFamily: 'var(--font-body)', fontSize: 16, color: 'var(--ink-700)' }}>Mở tab Kế hoạch để xem việc cần làm</span>
+            <Icon name="chevron-right" size={14} color="var(--ink-300)" />
+          </button>
+        ) : items.map((item, i) => (
+          <DBUpcomingRow key={item.key} item={item} due={dueText(item.phase, weddingDate)} isLast={i === items.length - 1} onClick={onOpen} />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -199,7 +254,7 @@ function budgetStatus(T, M) {
   return T > M ? `Vượt ${fmtTr(T - M)}tr` : `Còn ${fmtTr(M - T)}tr`;
 }
 
-export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, active = true, savedGuests = null, onCoupleLoaded, onProfileChanged, navigate = () => {}, onMenuOpen, onOpenAI = () => {} }) {
+export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role = null, active = true, savedGuests = null, onCoupleLoaded, onProfileChanged, navigate = () => {}, onOpenPlan = () => {}, planKey = 0, onMenuOpen, onOpenAI = () => {} }) {
   const [data, setData] = useState(EMPTY);
   const [inviteOpen, setInviteOpen] = useState(false);
   useHistoryLayer(inviteOpen, () => setInviteOpen(false));
@@ -211,6 +266,7 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
   const showSk = useShowAfter(waiting);
   const hadData = useRef(null); // couple đã có số liệu: lần tải lại khi quay về Trang chủ giữ số cũ, không quay lại màn chờ
   const vendorCtx = useVendorCtx();
+  const [plan, retryPlan] = useSavedPlan(coupleId, active, planKey);
 
   useEffect(() => {
     if (!coupleId) return undefined;
@@ -359,15 +415,8 @@ export function ScreenDashboard({ me = { status: 'ok' }, coupleId = null, role =
           </div>
         </div>
 
-        {/* upcoming */}
-        {data.upcoming.length > 0 && <div>
-          <div className="ds-label" style={{ marginBottom: 6 }}>Sắp tới</div>
-          <div style={{ background: 'var(--card)', border: '1px solid var(--line-100)', borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-xs)', padding: '0 14px' }}>
-            {data.upcoming.map((item) => (
-              <DBUpcoming key={item.id} item={item} onClick={() => navigate(item.tab)} />
-            ))}
-          </div>
-        </div>}
+        {/* upcoming: chỉ dựng khi đang ở Trang chủ, để tab ẩn không giữ bản sao tên việc của Kế hoạch trong trang */}
+        {active && <DBUpcoming plan={plan} weddingDate={data.dateRaw} onRetry={retryPlan} onOpen={onOpenPlan} />}
         <div style={{ height: 4 }} />
       </div>
       )}

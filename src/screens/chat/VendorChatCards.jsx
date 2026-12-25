@@ -8,7 +8,7 @@ import { track } from '../../analytics.js';
 import { priceBand } from '../../journey.js';
 import { CardShell, CardHead, CardAction, GhostBtn } from './cards.jsx';
 import { ConnectAction } from './ConnectAction.jsx';
-import { fmtTr, vendorPriceText } from '../../ui/priceText.js';
+import { fmtTr, vendorPriceText, withEstimate, isEstimateBasis, ESTIMATE_SUFFIX } from '../../ui/priceText.js';
 import { CAT_FALLBACK_GRAD, GENERIC_FALLBACK_GRAD, cssBg, usablePhotos } from '../../vendorImageUrls.js';
 import { PhotoCredit } from '../../ui/PhotoCredit.jsx';
 import { readSavedSig, sameSig, sigLabel } from '../../budget/savedBudgetSig.js';
@@ -41,6 +41,7 @@ function adaptVendor(bv, catId) {
     priceSource: bv.price_source || null,       // 'verified' | 'estimated' (backend overlay)
     priceLabel: bv.price_label || null,         // nhãn giá nguyên văn từ back (T-164); thiếu => nhãn dự phòng theo priceSource
     perTable: catId === 'venue' && !!bv.price_basis, // nhà hàng có nguồn giá: giá theo bàn
+    priceBasis: bv.price_basis || null,         // T-312: giá đoán thì chữ giá kèm "(ước tính)"; lưu cùng vendor
     hidden: bv.hidden === true,
     priceUnit: spec,
     rating: bv.rating ?? 0,
@@ -119,6 +120,13 @@ function OverBudgetBadge() {
       Vượt dự toán
     </span>
   );
+}
+
+/* T-312: chữ giá ở đầu thẻ chi tiết; "(ước tính)" nhỏ hơn và không bị ngắt giữa chừng khi xuống dòng. */
+function HeadPrice({ v }) {
+  const text = vendorPriceText(v);
+  if (!isEstimateBasis(v.priceBasis) || !text.endsWith(ESTIMATE_SUFFIX)) return text;
+  return <>{text.slice(0, -ESTIMATE_SUFFIX.length)}<span style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>{ESTIMATE_SUFFIX}</span></>;
 }
 
 /* Màu + nhãn định tính suy ra từ điểm match (dùng chung cho pill/nhãn). */
@@ -387,7 +395,7 @@ export function VMatchChatCard({ catId, sig }) {
         {noFit && showCards && (
           <div style={{ padding: '6px 14px 4px', fontFamily: 'var(--font-body)', fontSize: 14, lineHeight: 1.5, color: 'var(--ink-900)' }}>
             <div>Chưa tìm thấy vendor phù hợp với dự toán {fmtTr(noFit.budgetTr)}tr cho hạng mục này.</div>
-            <div>Giá thấp nhất hiện có từ {fmtTr(noFit.minPriceTr)}tr. Bạn thử tăng dự toán hạng mục lên ít nhất {fmtTr(noFit.minPriceTr)}tr.</div>
+            <div>Giá thấp nhất hiện có từ {withEstimate(`${fmtTr(noFit.minPriceTr)}tr`, noFit.minPriceEstimated ? 'estimate_default' : null)}. Bạn thử tăng dự toán hạng mục lên ít nhất {fmtTr(noFit.minPriceTr)}tr.</div>
           </div>
         )}
 
@@ -707,9 +715,9 @@ export function VDetailChatCard({ catId, vendor: vendor0 }) {
               </div>
             )}
           </div>
-          <div style={{ textAlign: 'right', flexShrink: 0 }}>
-            <div style={{ fontFamily: 'var(--font-ui)', fontSize: 18, fontWeight: 700, color: 'var(--son-600)', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
-              {vendorPriceText(vendor)}
+          <div style={{ textAlign: 'right', flexShrink: 0, maxWidth: '55%' }}>
+            <div style={{ fontFamily: 'var(--font-ui)', fontSize: 18, fontWeight: 700, color: 'var(--son-600)', lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}>
+              <HeadPrice v={vendor} />
             </div>
             {vendor.priceUnit && <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--ink-400)', marginTop: 2 }}>{vendor.priceUnit}</div>}
           </div>

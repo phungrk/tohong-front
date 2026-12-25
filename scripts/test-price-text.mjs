@@ -59,3 +59,17 @@ test('T-301: một chữ giá và số chốt cho vendor', async () => {
   assert.equal(vendorAmount({ priceShown: 3, priceMax: null }), 3);
   assert.equal(vendorAmount({}), 0);
 });
+
+test('T-312: giá đoán kèm "(ước tính)", thiếu giá thì không; vendor lưu từ trước theo loại giá hiện tại', async () => {
+  const { vendorPriceText, savedPriceBasis, withEstimate } = await import('../src/ui/priceText.js');
+  const est = 'estimate_category';
+  assert.equal(vendorPriceText({ priceShown: 5, priceMax: 16.2, priceBasis: est }), '5tr–16,2tr (ước tính)');
+  assert.equal(vendorPriceText({ priceShown: null, priceMax: 7, priceBasis: 'estimate_default' }), 'Đến 7tr (ước tính)');
+  assert.equal(vendorPriceText({ priceShown: 3, priceMax: null, priceBasis: est }), 'Từ 3tr (ước tính)');
+  assert.equal(vendorPriceText({ priceShown: null, priceMax: null, priceBasis: est }), 'Chưa có giá');
+  for (const b of ['legacy_marry', 'source_verified', 'admin', 'admin_verified', null]) assert.equal(vendorPriceText({ priceShown: 4, priceMax: 4, priceBasis: b }), '4tr');
+  assert.equal(savedPriceBasis({ priceBasis: null }, { price_basis: est }), null);
+  assert.equal(savedPriceBasis({}, { price_basis: est }), est);
+  assert.equal(savedPriceBasis({}, undefined), undefined);
+  assert.equal(withEstimate('4,3–4,8tr', est), '4,3–4,8tr (ước tính)');
+});

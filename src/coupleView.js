@@ -15,14 +15,20 @@ export function isPastDay(y, m, d, now = Date.now()) {
   return Date.UTC(y, m - 1, d) < Date.UTC(t.y, t.m - 1, t.d);
 }
 
-/** Số ngày lịch từ hôm nay (giờ VN) đến ngày cưới `YYYY-MM-DD`; đã qua hoặc hôm nay thì 0; không có ngày thì null. */
-export function daysUntilVN(iso, now = Date.now()) {
+/** Số ngày lịch từ hôm nay (giờ VN) đến ngày cưới `YYYY-MM-DD`; âm nếu đã qua; không có ngày thì null. */
+export function daysDiffVN(iso, now = Date.now()) {
   const m = DATE_RE.exec(String(iso || ''));
   if (!m) return null;
   const wed = Date.UTC(+m[1], +m[2] - 1, +m[3]);
   const t = new Date(now + VN_OFFSET_MS);
   const today = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate());
-  return Math.max(0, Math.round((wed - today) / 86400000));
+  return Math.round((wed - today) / 86400000);
+}
+
+/** Như `daysDiffVN` nhưng ngày cưới đã qua thì 0 (thẻ đếm ngược, đầu màn Kế hoạch). */
+export function daysUntilVN(iso, now = Date.now()) {
+  const d = daysDiffVN(iso, now);
+  return d == null ? null : Math.max(0, d);
 }
 
 /** `YYYY-MM-DD` -> `dd·mm·yyyy` (menu trái); không hợp lệ -> null. */
