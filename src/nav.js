@@ -45,6 +45,7 @@ let pending = 0;       // số lần history.go đang chờ popstate
 let queue = [];        // việc chờ lịch sử ổn định
 let closingSub = false;
 let seq = 0;
+let unloading = false; // Clerk đang chuyển trang: history.go lúc này sẽ huỷ lần chuyển đó
 const listeners = new Set();
 
 function emit() { listeners.forEach((l) => l()); }
@@ -82,12 +83,15 @@ function traverse(delta) {
 function onPop(e) {
   let st = e.state;
   const top = stack[stack.length - 1];
-  if (!st && top && top.steps && !top.dead && !parseHash(window.location.hash)) {
+  if (!st && top && top.steps && !top.dead) {
     // Bước con do form trong lớp trên cùng tự ghi vào hash (không phải lần lùi của app).
+    // Nếu hash là tên màn (gõ địa chỉ, bấm link ngoài): giấu ngay trước khi form đọc, rồi đóng lớp và đi tới màn đó.
+    const target = parseHash(window.location.hash);
     stack.push({ close() {}, dead: false, steps: true });
     depth = stack.length;
-    window.history.replaceState({ th: 1, layers: stack.length, idx: curIdx }, '', window.location.href);
+    window.history.replaceState({ th: 1, layers: stack.length, idx: curIdx }, '', target ? urlWith('') : window.location.href);
     emit();
+    if (target) goTab(target.tab, target.catId);
     return;
   }
   if (!st || !st.th) {
@@ -134,6 +138,8 @@ function start() {
     window.history.replaceState({ th: 1, layers: 0, idx: curIdx }, '', urlWith(buildHash(0)));
   }
   window.addEventListener('popstate', onPop);
+  window.addEventListener('clerk:beforeunload', () => { unloading = true; });
+  window.addEventListener('pageshow', () => { unloading = false; });
   // Tải lại khi đang mở lớp: lớp không khôi phục, lùi qua các bước lớp để không còn bước chết.
   if (layers > 0 && (parsed || bareLayer)) traverse(-layers);
 }
@@ -271,28 +277,55 @@ function abandonLayer(layer) {
 }
 
 /**
+ * Clerk sắp chuyển trang cùng nguồn (đăng nhập xong). Đang có lớp form thì lùi về đúng màn bên dưới TRƯỚC, để lịch sử
+ * không còn bước của modal; đích là gốc app thì tải lại tại màn đó (không thêm bước). Không có lớp form thì đi như thường.
+ */
+export function leavePage(url, navigate) {
+  return new Promise((resolve) => {
+    if (!started || (pending === 0 && !stack.some((l) => l.steps))) {
+      navigate(url);
+      resolve();
+      return;
+    }
+    const to = new URL(url, window.location.href);
+    const home = to.pathname === window.location.pathname && !to.hash;
+    closeLayersThen(() => {
+      if (home) window.location.reload();
+      else navigate(url);
+      resolve();
+    });
+  });
+}
+
+/**
  * Lớp chứa form tự ghi bước của nó vào hash (form Clerk, routing="hash").
  * `ready`: địa chỉ đã không còn tên màn, dựng form được. `restart(fn)`: lùi hết các bước con rồi chạy fn (đổi form).
  * `history: false` (modal bắt buộc, không có app phía dưới): không thêm bước, chỉ bỏ hash.
  */
-export function useStepLayer(onClose, { history = true, leaving } = {}) {
+export function useStepLayer(onClose, { history = true } = {}) {
   // Không thêm bước: bỏ hash ngay lần dựng đầu, form dựng được luôn.
   const [ready, setReady] = useState(() => {
     if (!history) window.history.replaceState(window.history.state, '', urlWith(''));
     return !history;
   });
-  const leavingRef = useRef(leaving);
   const closeRef = useRef(onClose);
   const layerRef = useRef(null);
-  useEffect(() => { closeRef.current = onClose; leavingRef.current = leaving; });
+  useEffect(() => { closeRef.current = onClose; });
   useEffect(() => {
-    if (!history) return undefined;
+    if (!history) {
+      // Không có app phía dưới: tên màn gõ vào địa chỉ chỉ cần bỏ đi trước khi form đọc.
+      const strip = () => {
+        if (parseHash(window.location.hash)) window.history.replaceState(window.history.state, '', urlWith(''));
+      };
+      window.addEventListener('popstate', strip);
+      return () => window.removeEventListener('popstate', strip);
+    }
     // flushSync: Back đóng modal thì form phải gỡ NGAY, trước khi form nghe popstate và đọc tên màn như bước của nó.
     const layer = openLayer(() => flushSync(() => closeRef.current()), { steps: true, onOpen: () => setReady(true) });
     layerRef.current = layer;
     return () => {
       setReady(false);
-      if (leavingRef.current?.()) abandonLayer(layer);
+      if (unloading) abandonLayer(layer);
       else closeLayer(layer);
     };
   }, [history]);

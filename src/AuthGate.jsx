@@ -16,16 +16,19 @@ import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
 import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
-import { useStepLayer } from './nav.js';
+import { useStepLayer, leavePage } from './nav.js';
 import { useOutsideFrameDismiss } from './ui/useOutsideFrameDismiss.js';
 import { setOwner as setChatOwner } from './unanswered.js';
 
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
+// Chuyển trang cùng nguồn của Clerk: như mặc định, trừ khi modal đăng nhập còn trong lịch sử thì dọn trước (T-348).
+const clerkNavigate = (to, { windowNavigate }) => leavePage(to, windowNavigate);
+
 export function AuthGate() {
   return (
-    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={viVN}>
+    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={viVN} routerPush={clerkNavigate} routerReplace={clerkNavigate}>
       <AuthRouter />
     </ClerkProvider>
   );
@@ -103,10 +106,7 @@ function SignInOverlay({ onClose, forced = false }) {
   // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app.
   // Hash cũng là địa chỉ màn của app (#/trang-chu), Clerk đọc nó thì không vẽ gì (T-345): chỉ dựng form khi địa chỉ đã bỏ tên màn.
   const [mode, setMode] = useState('in');
-  // Đăng nhập xong: Clerk tự tải lại app, lúc gỡ modal không được lùi lịch sử (sẽ huỷ lần tải đó).
-  // clerk.user: null = chưa đăng nhập; undefined = đang chuyển phiên (setActive); object = đã đăng nhập.
-  const clerk = useClerk();
-  const { ready, restart } = useStepLayer(onClose, { history: !forced, leaving: () => clerk.user !== null });
+  const { ready, restart } = useStepLayer(onClose, { history: !forced });
   // Chạm vào modal (nằm ngoài khung app) không được đóng tờ đang mở phía dưới.
   useOutsideFrameDismiss(() => {});
   const tab = (m, label) => (
