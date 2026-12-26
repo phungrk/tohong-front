@@ -16,14 +16,19 @@ import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
 import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
+import { useStepLayer, leavePage } from './nav.js';
+import { useOutsideFrameDismiss } from './ui/useOutsideFrameDismiss.js';
 import { setOwner as setChatOwner } from './unanswered.js';
 
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
+// Chuyển trang cùng nguồn của Clerk: như mặc định, trừ khi modal đăng nhập còn trong lịch sử thì dọn trước (T-348).
+const clerkNavigate = (to, { windowNavigate }) => leavePage(to, windowNavigate);
+
 export function AuthGate() {
   return (
-    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={viVN}>
+    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={viVN} routerPush={clerkNavigate} routerReplace={clerkNavigate}>
       <AuthRouter />
     </ClerkProvider>
   );
@@ -64,7 +69,7 @@ function AuthRouter() {
             Không sinh nổi UUID v4 (thiếu cả randomUUID lẫn getRandomValues): không vào chế độ khách, buộc đăng nhập. */}
         {guestOk && <GuestApp onShowSignIn={() => setShowSignIn(true)} />}
         {guestOk && <GuestDropNotice />}
-        {!guestOk && <SignInOverlay onClose={() => {}} />}
+        {!guestOk && <SignInOverlay onClose={() => {}} forced />}
         {guestOk && showSignIn && (
           <SignInOverlay onClose={() => setShowSignIn(false)} />
         )}
@@ -97,13 +102,17 @@ function SsoCallback({ onDone }) {
   return null;
 }
 
-function SignInOverlay({ onClose }) {
-  // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app; nav.js bỏ qua hash lạ.
+function SignInOverlay({ onClose, forced = false }) {
+  // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app.
+  // Hash cũng là địa chỉ màn của app (#/trang-chu), Clerk đọc nó thì không vẽ gì (T-345): chỉ dựng form khi địa chỉ đã bỏ tên màn.
   const [mode, setMode] = useState('in');
+  const { ready, restart } = useStepLayer(onClose, { history: !forced });
+  // Chạm vào modal (nằm ngoài khung app) không được đóng tờ đang mở phía dưới.
+  useOutsideFrameDismiss(() => {});
   const tab = (m, label) => (
     <button
       type="button"
-      onClick={() => setMode(m)}
+      onClick={() => { if (m !== mode) restart(() => setMode(m)); }}
       aria-pressed={mode === m}
       style={{
         flex: 1, padding: '10px 12px', cursor: 'pointer', border: 'none',
@@ -119,10 +128,11 @@ function SignInOverlay({ onClose }) {
       style={{
         position: 'fixed', inset: 0, zIndex: 9999,
         background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+        // Form Clerk cao hơn màn thấp: cuộn được, vừa màn thì vẫn nằm giữa (margin auto ở khối trong).
+        display: 'flex', justifyContent: 'center', padding: 24, overflowY: 'auto', overscrollBehavior: 'contain',
       }}
     >
-      <div style={{ position: 'relative' }}>
+      <div style={{ position: 'relative', margin: 'auto 0' }}>
         <button
           onClick={onClose}
           aria-label="Đóng"
@@ -138,9 +148,9 @@ function SignInOverlay({ onClose }) {
           {tab('in', 'Đăng nhập')}
           {tab('up', 'Đăng ký')}
         </div>
-        {mode === 'up'
+        {ready && (mode === 'up'
           ? <SignUp routing="hash" appearance={{ elements: { footerAction: { display: "none" } } }} />
-          : <SignIn routing="hash" appearance={{ elements: { footerAction: { display: 'none' } } }} />}
+          : <SignIn routing="hash" appearance={{ elements: { footerAction: { display: 'none' } } }} />)}
       </div>
     </div>
   );
