@@ -128,10 +128,11 @@ function SignInOverlay({ onClose, forced = false }) {
       style={{
         position: 'fixed', inset: 0, zIndex: 9999,
         background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+        // Form Clerk cao hơn màn thấp: cuộn được, vừa màn thì vẫn nằm giữa (margin auto ở khối trong).
+        display: 'flex', justifyContent: 'center', padding: 24, overflowY: 'auto', overscrollBehavior: 'contain',
       }}
     >
-      <div style={{ position: 'relative' }}>
+      <div style={{ position: 'relative', margin: 'auto 0' }}>
         <button
           onClick={onClose}
           aria-label="Đóng"
