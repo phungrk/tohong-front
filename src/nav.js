@@ -7,8 +7,11 @@
 //  - Mỗi bước mang history.state = { th: 1, layers, idx }:
 //      layers = số lớp đang mở tại bước đó, idx = số bước trang của app đứng trước nó.
 //  - Không chèn bước giả, không bắt popstate để đẩy lại bước: ở gốc, Back rời app.
+//  - Lớp "có bước con" (modal đăng nhập, T-345): form Clerk ghi bước của nó vào hash. Lớp mở ở địa chỉ không hash;
+//    mỗi bước con là một lớp rỗng chồng lên, nên Back lùi từng bước rồi đóng modal, đóng modal thì lùi hết một lần.
 
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 
 const TAB_HASH = { 0: 'trang-chu', 2: 'ke-hoach', 3: 'ngan-sach', 4: 'khach-moi' };
 const HASH_TAB = { 'trang-chu': 0, 'ke-hoach': 2, 'ngan-sach': 3, 'khach-moi': 4 };
@@ -78,6 +81,15 @@ function traverse(delta) {
 
 function onPop(e) {
   let st = e.state;
+  const top = stack[stack.length - 1];
+  if (!st && top && top.steps && !top.dead && !parseHash(window.location.hash)) {
+    // Bước con do form trong lớp trên cùng tự ghi vào hash (không phải lần lùi của app).
+    stack.push({ close() {}, dead: false, steps: true });
+    depth = stack.length;
+    window.history.replaceState({ th: 1, layers: stack.length, idx: curIdx }, '', window.location.href);
+    emit();
+    return;
+  }
   if (!st || !st.th) {
     // Bước do trình duyệt tạo (người dùng gõ hash): coi là trang bình thường.
     st = { th: 1, layers: 0, idx: curIdx + 1 };
@@ -110,7 +122,11 @@ function start() {
   curIdx = mine ? mine.idx || 0 : 0;
   const layers = mine ? mine.layers || 0 : 0;
   const parsed = parseHash(window.location.hash);
-  if (parsed) {
+  // Tải lại (hoặc quay về bằng Back) ngay trên bước của một lớp không mang tên màn (modal đăng nhập): giữ nguyên để lùi về màn cũ.
+  const bareLayer = !parsed && layers > 0;
+  if (bareLayer) {
+    route = { tab: 0, catId: null };
+  } else if (parsed) {
     route = parsed;
     if (!mine) window.history.replaceState({ th: 1, layers: 0, idx: 0 }, '', window.location.href);
   } else {
@@ -119,7 +135,7 @@ function start() {
   }
   window.addEventListener('popstate', onPop);
   // Tải lại khi đang mở lớp: lớp không khôi phục, lùi qua các bước lớp để không còn bước chết.
-  if (parsed && layers > 0) traverse(-layers);
+  if (layers > 0 && (parsed || bareLayer)) traverse(-layers);
 }
 
 function subscribe(fn) {
@@ -198,15 +214,18 @@ export function dropMissingCategory() {
   syncRoute();
 }
 
-function openLayer(close) {
+function openLayer(close, { steps = false, onOpen } = {}) {
   start();
-  const layer = { close, dead: false };
+  const layer = { close, dead: false, steps };
   run(() => {
     if (layer.dead) return;
-    window.history.pushState({ th: 1, layers: stack.length + 1, idx: curIdx }, '', window.location.href);
+    // Lớp có bước con mở ở địa chỉ không hash; địa chỉ của màn vẫn nguyên ở bước bên dưới.
+    const url = steps ? urlWith('') : window.location.href;
+    window.history.pushState({ th: 1, layers: stack.length + 1, idx: curIdx }, '', url);
     stack.push(layer);
     depth = stack.length;
     emit();
+    onOpen?.();
   });
   return layer;
 }
@@ -238,4 +257,60 @@ export function useHistoryLayer(open, onClose, { defer = false } = {}) {
       if (layer) closeLayer(layer);
     };
   }, [open, defer]);
+}
+
+/** Gỡ lớp mà KHÔNG lùi lịch sử (trang sắp được tải lại: history.go sẽ huỷ lần tải đó). Địa chỉ trả về tên màn. */
+function abandonLayer(layer) {
+  layer.dead = true;
+  const i = stack.indexOf(layer);
+  if (i < 0) return;
+  stack.length = i;
+  depth = i;
+  window.history.replaceState({ th: 1, layers: i, idx: curIdx }, '', urlWith(buildHash(route.tab, route.catId)));
+  emit();
+}
+
+/**
+ * Lớp chứa form tự ghi bước của nó vào hash (form Clerk, routing="hash").
+ * `ready`: địa chỉ đã không còn tên màn, dựng form được. `restart(fn)`: lùi hết các bước con rồi chạy fn (đổi form).
+ * `history: false` (modal bắt buộc, không có app phía dưới): không thêm bước, chỉ bỏ hash.
+ */
+export function useStepLayer(onClose, { history = true, leaving } = {}) {
+  // Không thêm bước: bỏ hash ngay lần dựng đầu, form dựng được luôn.
+  const [ready, setReady] = useState(() => {
+    if (!history) window.history.replaceState(window.history.state, '', urlWith(''));
+    return !history;
+  });
+  const leavingRef = useRef(leaving);
+  const closeRef = useRef(onClose);
+  const layerRef = useRef(null);
+  useEffect(() => { closeRef.current = onClose; leavingRef.current = leaving; });
+  useEffect(() => {
+    if (!history) return undefined;
+    // flushSync: Back đóng modal thì form phải gỡ NGAY, trước khi form nghe popstate và đọc tên màn như bước của nó.
+    const layer = openLayer(() => flushSync(() => closeRef.current()), { steps: true, onOpen: () => setReady(true) });
+    layerRef.current = layer;
+    return () => {
+      setReady(false);
+      if (leavingRef.current?.()) abandonLayer(layer);
+      else closeLayer(layer);
+    };
+  }, [history]);
+
+  const restart = useCallback((fn) => {
+    if (!history) {
+      window.history.replaceState(window.history.state, '', urlWith(''));
+      fn();
+      return;
+    }
+    const i = stack.indexOf(layerRef.current);
+    if (i >= 0 && depth > i + 1) {
+      const delta = i + 1 - depth;
+      depth = i + 1;
+      traverse(delta);
+    }
+    run(fn);
+  }, [history]);
+
+  return { ready, restart };
 }

@@ -16,6 +16,8 @@ import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
 import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
+import { useStepLayer } from './nav.js';
+import { useOutsideFrameDismiss } from './ui/useOutsideFrameDismiss.js';
 import { setOwner as setChatOwner } from './unanswered.js';
 
 
@@ -64,7 +66,7 @@ function AuthRouter() {
             Không sinh nổi UUID v4 (thiếu cả randomUUID lẫn getRandomValues): không vào chế độ khách, buộc đăng nhập. */}
         {guestOk && <GuestApp onShowSignIn={() => setShowSignIn(true)} />}
         {guestOk && <GuestDropNotice />}
-        {!guestOk && <SignInOverlay onClose={() => {}} />}
+        {!guestOk && <SignInOverlay onClose={() => {}} forced />}
         {guestOk && showSignIn && (
           <SignInOverlay onClose={() => setShowSignIn(false)} />
         )}
@@ -97,13 +99,20 @@ function SsoCallback({ onDone }) {
   return null;
 }
 
-function SignInOverlay({ onClose }) {
-  // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app; nav.js bỏ qua hash lạ.
+function SignInOverlay({ onClose, forced = false }) {
+  // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app.
+  // Hash cũng là địa chỉ màn của app (#/trang-chu), Clerk đọc nó thì không vẽ gì (T-345): chỉ dựng form khi địa chỉ đã bỏ tên màn.
   const [mode, setMode] = useState('in');
+  // Đăng nhập xong: Clerk tự tải lại app, lúc gỡ modal không được lùi lịch sử (sẽ huỷ lần tải đó).
+  // clerk.user: null = chưa đăng nhập; undefined = đang chuyển phiên (setActive); object = đã đăng nhập.
+  const clerk = useClerk();
+  const { ready, restart } = useStepLayer(onClose, { history: !forced, leaving: () => clerk.user !== null });
+  // Chạm vào modal (nằm ngoài khung app) không được đóng tờ đang mở phía dưới.
+  useOutsideFrameDismiss(() => {});
   const tab = (m, label) => (
     <button
       type="button"
-      onClick={() => setMode(m)}
+      onClick={() => { if (m !== mode) restart(() => setMode(m)); }}
       aria-pressed={mode === m}
       style={{
         flex: 1, padding: '10px 12px', cursor: 'pointer', border: 'none',
@@ -138,9 +147,9 @@ function SignInOverlay({ onClose }) {
           {tab('in', 'Đăng nhập')}
           {tab('up', 'Đăng ký')}
         </div>
-        {mode === 'up'
+        {ready && (mode === 'up'
           ? <SignUp routing="hash" appearance={{ elements: { footerAction: { display: "none" } } }} />
-          : <SignIn routing="hash" appearance={{ elements: { footerAction: { display: 'none' } } }} />}
+          : <SignIn routing="hash" appearance={{ elements: { footerAction: { display: 'none' } } }} />)}
       </div>
     </div>
   );
