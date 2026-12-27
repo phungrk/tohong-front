@@ -47,6 +47,7 @@ let closingSub = false;
 let seq = 0;
 let unloading = false; // Clerk đang chuyển trang: history.go lúc này sẽ huỷ lần chuyển đó
 const listeners = new Set();
+let leaving = false;   // app sắp tự tải lại sau đăng nhập (leavePage)
 
 function emit() { listeners.forEach((l) => l()); }
 
@@ -139,7 +140,7 @@ function start() {
   }
   window.addEventListener('popstate', onPop);
   window.addEventListener('clerk:beforeunload', () => { unloading = true; });
-  window.addEventListener('pageshow', () => { unloading = false; });
+  window.addEventListener('pageshow', () => { unloading = false; leaving = false; });
   // Tải lại khi đang mở lớp: lớp không khôi phục, lùi qua các bước lớp để không còn bước chết.
   if (layers > 0 && (parsed || bareLayer)) traverse(-layers);
 }
@@ -289,6 +290,7 @@ export function leavePage(url, navigate) {
     }
     const to = new URL(url, window.location.href);
     const home = to.pathname === window.location.pathname && !to.hash;
+    if (home) leaving = true;
     closeLayersThen(() => {
       if (home) window.location.reload();
       else navigate(url);
@@ -296,6 +298,9 @@ export function leavePage(url, navigate) {
     });
   });
 }
+
+/** App đang trên đường tự tải lại: đừng dựng hay đóng gì thêm ở trang này (T-353). */
+export const isLeaving = () => leaving;
 
 /**
  * Lớp chứa form tự ghi bước của nó vào hash (form Clerk, routing="hash").

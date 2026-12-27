@@ -16,6 +16,8 @@ import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
 import { leavePage } from './nav.js';
 import { AuthSheet } from './ui/AuthSheet.jsx';
+import { AuthDone } from './ui/AuthDone.jsx';
+import { watchSignInTurns, noteSocialReturn, dropDone } from './ui/authDone.js';
 import { setOwner as setChatOwner } from './unanswered.js';
 
 
@@ -68,6 +70,11 @@ function AuthRouter() {
     if (isLoaded && isSignedIn) setNoticeFlag(false);
   }, [isLoaded, isSignedIn]);
 
+  // T-353: nhớ lượt đăng nhập nào do chính tab này làm xong, để hiện màn "xong" (kể cả sau khi trang tự tải lại).
+  useEffect(() => {
+    if (isLoaded) watchSignInTurns(window.Clerk);
+  }, [isLoaded]);
+
   if (ssoPending) return <SsoCallback onDone={() => setSsoPending(false)} />;
 
   return (
@@ -91,10 +98,13 @@ function AuthRouter() {
 
 function SsoCallback({ onDone }) {
   const { handleRedirectCallback } = useClerk();
+  const { isLoaded } = useAuth();
   const ran = useRef(false);
   useEffect(() => {
-    if (ran.current) return;
+    if (!isLoaded || ran.current) return;
     ran.current = true;
+    watchSignInTurns(window.Clerk);
+    noteSocialReturn(window.Clerk);
     const finish = () => {
       // Không hoàn tất được: về trang chủ ở chế độ khách (hash lạ không còn).
       if (/^#\/sso-callback/.test(window.location.hash)) window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/trang-chu');
@@ -109,7 +119,7 @@ function SsoCallback({ onDone }) {
       if (typeof to === 'string' && to.startsWith('/') && !to.startsWith('//')) window.history.replaceState(null, '', to);
       finish();
     })).then(() => { if (/^#\/sso-callback/.test(window.location.hash)) finish(); }).catch(finish);
-  }, [handleRedirectCallback, onDone]);
+  }, [handleRedirectCallback, onDone, isLoaded]);
   return null;
 }
 
@@ -119,7 +129,7 @@ function GuestApp({ onShowSignIn }) {
 }
 
 function AuthedApp({ onShowSignIn }) {
-  const { getToken } = useAuth();
+  const { getToken, sessionId } = useAuth();
   const { isLoaded, user } = useUser();
   const { signOut } = useClerk();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -134,6 +144,7 @@ function AuthedApp({ onShowSignIn }) {
   const [claiming, setClaiming] = useState(() => !!peekGuestToken());
 
   const claimedFor = useRef(null);
+  const [claimFailed, setClaimFailed] = useState(false);
 
   useEffect(() => {
     if (!isLoaded || !user) return;
@@ -150,10 +161,20 @@ function AuthedApp({ onShowSignIn }) {
     claimedFor.current = user.id;
     const guestToken = peekGuestToken();
     if (guestToken) {
+      // Trang tải lại giữa chừng huỷ yêu cầu: đó không phải gộp lỗi, lần tải sau gộp tiếp và vẫn hiện màn "xong".
+      let unloading = false;
+      const onUnload = () => { unloading = true; };
+      window.addEventListener('beforeunload', onUnload);
       api.claimGuest(guestToken)
         .then(() => clearGuestToken())
-        .catch(() => {}) // claim thất bại không block app
-        .finally(() => setClaiming(false));
+        .catch((e) => { // claim thất bại không block app; chưa lưu được thì không có màn "xong"
+          if (e?.status || !unloading) dropDone();
+          setClaimFailed(true);
+        })
+        .finally(() => {
+          window.removeEventListener('beforeunload', onUnload);
+          setClaiming(false);
+        });
     } else {
       setClaiming(false);
     }
@@ -193,6 +214,7 @@ function AuthedApp({ onShowSignIn }) {
         <LogoutDialog busy={signingOut} onConfirm={confirmSignOut} onCancel={() => { if (!busyRef.current) setConfirmOpen(false); }} />
       )}
       {signOutFailed && <SignOutFailedNotice onClose={closeFailed} />}
+      {!claimFailed && <AuthDone sessionId={sessionId} />}
     </>
   );
 }

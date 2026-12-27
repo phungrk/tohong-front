@@ -9,6 +9,8 @@ import { useOutsideFrameDismiss } from './useOutsideFrameDismiss.js';
 import { ThreadMark } from './atoms.jsx';
 import { Icon } from './Icon.jsx';
 import { emailError } from './authEmail.js';
+import { useDialogKeys } from './useDialogKeys.js';
+import { AUTH_DIALOG_NAME } from './authDone.js';
 
 const INTRO = {
   up: ['Giữ trọn kế hoạch cưới', 'Đăng ký miễn phí để không mất ngân sách, khách mời và các vendor đã lưu.'],
@@ -23,7 +25,6 @@ const APPEARANCE = {
 
 const START = '.cl-signIn-start, .cl-signUp-start';
 const EMAIL_INPUT = 'input[name="emailAddress"], input[name="identifier"]';
-const FOCUSABLE = 'a[href], button, input, select, textarea, iframe, [tabindex]';
 
 const startEmail = (root) => [...root.querySelectorAll(EMAIL_INPUT)].find((i) => i.closest(START) && i.getClientRects().length);
 
@@ -50,25 +51,7 @@ export function AuthSheet({ onClose, forced = false, initialTab = 'in', opener =
   // Đóng xong: focus về link đã bấm nếu còn trên màn.
   useEffect(() => () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); }, [opener]);
 
-  // Hộp thoại: Esc đóng (trừ khi bắt buộc), Tab không ra ngoài.
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        if (!forced) closeRef.current();
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const list = [...sheetRef.current.querySelectorAll(FOCUSABLE)]
-        .filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
-      if (!list.length) return;
-      const i = list.indexOf(document.activeElement);
-      const edge = e.shiftKey ? i <= 0 : i === -1 || i === list.length - 1;
-      if (edge) { e.preventDefault(); list[e.shiftKey ? list.length - 1 : 0].focus(); }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [forced]);
+  useDialogKeys(sheetRef, () => closeRef.current(), forced);
 
   useEffect(() => {
     const root = sheetRef.current;
@@ -163,7 +146,7 @@ export function AuthSheet({ onClose, forced = false, initialTab = 'in', opener =
       onPointerDown={(e) => { downOnScrim.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (!forced && downOnScrim.current && e.target === e.currentTarget) onClose(); }}
     >
-      <div ref={sheetRef} className="auth-sheet" role="dialog" aria-modal="true" aria-label="Đăng ký hoặc đăng nhập Tơ Hồng">
+      <div ref={sheetRef} className="auth-sheet" role="dialog" aria-modal="true" aria-label={AUTH_DIALOG_NAME}>
         {!forced && (
           <div className="auth-close-rail">
             <button type="button" className="auth-close" aria-label="Đóng" onClick={onClose}>
