@@ -35,7 +35,8 @@ export function watchSignInTurns(clerk) {
 export function noteSocialReturn(clerk) {
   const client = clerk?.client;
   if (!client) return;
-  const live = new Set((client.sessions || []).map((s) => s.id));
+  // Phiên đã đăng xuất có thể còn nằm trong client (status "ended"…): chỉ phiên đang hoạt động mới là của lượt này.
+  const live = new Set((client.sessions || []).filter((s) => s.status === 'active').map((s) => s.id));
   for (const [attempt, up] of [[client.signIn, false], [client.signUp, true]]) {
     if (attempt?.status === 'complete' && live.has(attempt.createdSessionId)) writeDone(attempt.createdSessionId, up);
   }

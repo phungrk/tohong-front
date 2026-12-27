@@ -32,7 +32,7 @@ test('lượt chưa xong hay câu trả lời khác không để lại dấu', (
 
 test('về từ Google/Facebook: chỉ tính lượt có phiên còn sống', () => {
   noteSocialReturn({ client: {
-    sessions: [{ id: 'sess_now' }],
+    sessions: [{ id: 'sess_now', status: 'active' }, { id: 'sess_old', status: 'ended' }],
     signIn: { status: 'complete', createdSessionId: 'sess_now' },
     signUp: { status: 'complete', createdSessionId: 'sess_old' },
   } });
