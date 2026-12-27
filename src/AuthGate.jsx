@@ -2,8 +2,6 @@ import {
   ClerkProvider,
   SignedIn,
   SignedOut,
-  SignIn,
-  SignUp,
   useAuth,
   useUser,
   useClerk,
@@ -16,8 +14,8 @@ import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
 import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
-import { useStepLayer, leavePage } from './nav.js';
-import { useOutsideFrameDismiss } from './ui/useOutsideFrameDismiss.js';
+import { leavePage } from './nav.js';
+import { AuthSheet } from './ui/AuthSheet.jsx';
 import { setOwner as setChatOwner } from './unanswered.js';
 
 
@@ -26,16 +24,29 @@ const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 // Chuyển trang cùng nguồn của Clerk: như mặc định, trừ khi modal đăng nhập còn trong lịch sử thì dọn trước (T-348).
 const clerkNavigate = (to, { windowNavigate }) => leavePage(to, windowNavigate);
 
+// Gói chữ tiếng Việt, chỉnh vài câu theo sheet Tơ Hồng (T-350).
+const SOCIAL_LABEL = 'Tiếp tục với {{provider|titleize}}';
+const localization = {
+  ...viVN,
+  dividerText: 'hoặc dùng email',
+  socialButtonsBlockButton: SOCIAL_LABEL,
+  socialButtonsBlockButtonManyInView: SOCIAL_LABEL,
+  formFieldLabel__emailAddress: 'Email',
+  formFieldInputPlaceholder__emailAddress: 'ban@email.com',
+};
+
 export function AuthGate() {
   return (
-    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={viVN} routerPush={clerkNavigate} routerReplace={clerkNavigate}>
+    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={localization} routerPush={clerkNavigate} routerReplace={clerkNavigate}>
       <AuthRouter />
     </ClerkProvider>
   );
 }
 
 function AuthRouter() {
-  const [showSignIn, setShowSignIn] = useState(false);
+  // null: đóng. tab: 'up' | 'in' theo lối vào; opener: link đã bấm, để trả focus khi đóng.
+  const [signIn, setSignIn] = useState(null);
+  const showSignIn = useCallback((tab = 'in', opener = null) => setSignIn({ tab, opener }), []);
   const [guestOk] = useState(() => canMakeUuid());
   // Trở về từ Google (OAuth) ở <app>#/sso-callback: hoàn tất đăng nhập TRƯỚC khi App/nav.js dựng (nav.js đổi hash lạ về #/trang-chu).
   // Chụp ở lần render đầu, trước mọi con.
@@ -62,16 +73,16 @@ function AuthRouter() {
   return (
     <>
       <SignedIn>
-        <AuthedApp onShowSignIn={() => setShowSignIn(true)} />
+        <AuthedApp onShowSignIn={showSignIn} />
       </SignedIn>
       <SignedOut>
         {/* Guest mode — App chạy bình thường với guest token.
             Không sinh nổi UUID v4 (thiếu cả randomUUID lẫn getRandomValues): không vào chế độ khách, buộc đăng nhập. */}
-        {guestOk && <GuestApp onShowSignIn={() => setShowSignIn(true)} />}
+        {guestOk && <GuestApp onShowSignIn={showSignIn} />}
         {guestOk && <GuestDropNotice />}
-        {!guestOk && <SignInOverlay onClose={() => {}} forced />}
-        {guestOk && showSignIn && (
-          <SignInOverlay onClose={() => setShowSignIn(false)} />
+        {!guestOk && <AuthSheet onClose={() => {}} forced />}
+        {guestOk && signIn && (
+          <AuthSheet initialTab={signIn.tab} opener={signIn.opener} onClose={() => setSignIn(null)} />
         )}
       </SignedOut>
     </>
@@ -100,60 +111,6 @@ function SsoCallback({ onDone }) {
     })).then(() => { if (/^#\/sso-callback/.test(window.location.hash)) finish(); }).catch(finish);
   }, [handleRedirectCallback, onDone]);
   return null;
-}
-
-function SignInOverlay({ onClose, forced = false }) {
-  // Lối vào "Đăng ký" do app vẽ; form Clerk dùng routing="hash" để #/sso-callback nằm trên trang app.
-  // Hash cũng là địa chỉ màn của app (#/trang-chu), Clerk đọc nó thì không vẽ gì (T-345): chỉ dựng form khi địa chỉ đã bỏ tên màn.
-  const [mode, setMode] = useState('in');
-  const { ready, restart } = useStepLayer(onClose, { history: !forced });
-  // Chạm vào modal (nằm ngoài khung app) không được đóng tờ đang mở phía dưới.
-  useOutsideFrameDismiss(() => {});
-  const tab = (m, label) => (
-    <button
-      type="button"
-      onClick={() => { if (m !== mode) restart(() => setMode(m)); }}
-      aria-pressed={mode === m}
-      style={{
-        flex: 1, padding: '10px 12px', cursor: 'pointer', border: 'none',
-        borderRadius: 10, fontSize: 14, fontWeight: 600,
-        background: mode === m ? 'var(--card)' : 'transparent',
-        color: mode === m ? 'var(--ink-900, #222)' : 'var(--ink-600)',
-      }}
-    >{label}</button>
-  );
-  return (
-    <div
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 9999,
-        background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)',
-        // Form Clerk cao hơn màn thấp: cuộn được, vừa màn thì vẫn nằm giữa (margin auto ở khối trong).
-        display: 'flex', justifyContent: 'center', padding: 24, overflowY: 'auto', overscrollBehavior: 'contain',
-      }}
-    >
-      <div style={{ position: 'relative', margin: 'auto 0' }}>
-        <button
-          onClick={onClose}
-          aria-label="Đóng"
-          style={{
-            position: 'absolute', top: -12, right: -12, zIndex: 1,
-            width: 28, height: 28, borderRadius: '50%',
-            background: 'var(--card)', border: '1px solid var(--line-200)',
-            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 14, color: 'var(--ink-600)',
-          }}
-        >✕</button>
-        <div style={{ display: 'flex', gap: 4, padding: 4, marginBottom: 8, borderRadius: 12, background: 'rgba(255,255,255,0.6)' }}>
-          {tab('in', 'Đăng nhập')}
-          {tab('up', 'Đăng ký')}
-        </div>
-        {ready && (mode === 'up'
-          ? <SignUp routing="hash" appearance={{ elements: { footerAction: { display: "none" } } }} />
-          : <SignIn routing="hash" appearance={{ elements: { footerAction: { display: 'none' } } }} />)}
-      </div>
-    </div>
-  );
 }
 
 function GuestApp({ onShowSignIn }) {

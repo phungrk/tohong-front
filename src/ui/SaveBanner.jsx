@@ -22,7 +22,7 @@ export function SaveBanner({ onSignIn }) {
       <span style={{ flex: 1, fontFamily: 'var(--font-ui)', fontSize: 12.5, color: 'var(--ink-700)', lineHeight: 1.4 }}>
         Dữ liệu chưa được lưu.{' '}
         <button
-          onClick={onSignIn}
+          onClick={(e) => onSignIn?.('up', e.currentTarget)}
           style={{
             background: 'none', border: 'none', cursor: 'pointer', padding: 0,
             fontFamily: 'var(--font-ui)', fontSize: 12.5, fontWeight: 700,
@@ -70,7 +70,7 @@ export function StorageBlockedNotice({ onSignIn }) {
         Trình duyệt đang chặn lưu trữ nên dữ liệu sẽ mất khi tải lại trang. Hãy đăng nhập để lưu.
       </span>
       <button
-        onClick={onSignIn}
+        onClick={(e) => onSignIn?.('in', e.currentTarget)}
         style={{
           background: 'none', border: 'none', cursor: 'pointer', padding: 0, flexShrink: 0,
           fontFamily: 'var(--font-ui)', fontSize: 12.5, fontWeight: 700,

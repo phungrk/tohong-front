@@ -733,3 +733,137 @@ textarea {
 @media (max-width: 600px) { .ob-sheet { top: 24px !important; } }
 html.doc-locked { overflow: hidden; }
 html { scrollbar-gutter: stable; } /* Firefox thanh cuộn cổ điển: khoá nền không làm khung dịch ngang */
+
+/* ===== Sheet Đăng ký / Đăng nhập (T-350) =====
+   Kích thước sheet tính theo % của lớp phủ cố định, không dùng vh/lvh (Safari có thanh công cụ).
+   !important: phải thắng kiểu Clerk chèn lúc chạy. */
+.auth-overlay {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+  background: rgba(43, 36, 32, 0.46);
+  overflow: hidden; overflow: clip;
+  overscroll-behavior: contain;
+}
+.auth-sheet {
+  flex: 0 1 auto; width: 100%; max-height: 92%;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  padding: 10px 22px 20px;
+  background: var(--paper);
+  border-radius: 26px 26px 0 0;
+}
+@media (min-width: 640px) {
+  .auth-overlay { justify-content: center; }
+  .auth-sheet { width: 420px; border-radius: 26px; }
+}
+@media (max-width: 639.98px) and (prefers-reduced-motion: no-preference) {
+  .auth-sheet { animation: authSheetUp 0.3s cubic-bezier(.2, .7, .3, 1); }
+}
+@keyframes authSheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+/* Nút Đóng đứng yên khi cuộn trong sheet */
+.auth-close-rail { position: sticky; top: 0; height: 0; z-index: 3; }
+.auth-close {
+  position: absolute; top: 2px; right: -10px; width: 40px; height: 40px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--paper); cursor: pointer;
+}
+/* Hình giữ 40px, vùng chạm 44px */
+.auth-close::after, .auth-tab::after { content: ''; position: absolute; inset: -2px; }
+.auth-handle { width: 36px; height: 4px; margin: 0 auto; border-radius: 999px; background: var(--line-300); }
+
+.auth-intro { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 14px 0; }
+.auth-mark {
+  width: 52px; height: 52px; margin-bottom: 12px; display: grid; place-items: center;
+  border-radius: 50%; background: var(--son-50); border: 1px solid var(--son-100);
+}
+.auth-mark svg { display: block; }
+.auth-intro h2 { margin: 0; font: 600 24px/1.2 var(--font-display); color: var(--ink-900); text-wrap: balance; }
+.auth-intro p { margin: 7px 0 0; font: 400 14.5px/1.55 var(--font-body); color: var(--ink-500); text-wrap: pretty; }
+
+.auth-tabs { display: flex; gap: 2px; margin: 18px 0 16px; padding: 3px; border-radius: 13px; background: var(--line-100); }
+.auth-tab {
+  position: relative; flex: 1; height: 40px; border-radius: 10px; cursor: pointer;
+  font: 600 14px var(--font-ui); background: transparent; color: var(--ink-500);
+}
+.auth-tab[aria-pressed="true"] { background: var(--card); color: var(--ink-900); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+
+/* Bước sau (của Clerk): không còn phần đầu của bước đầu, cặp tab nhường chỗ cho nút Đóng */
+.auth-sheet:has(.cl-card:not(.cl-signIn-start, .cl-signUp-start)) .auth-intro { display: none; }
+.auth-sheet:has(.cl-card:not(.cl-signIn-start, .cl-signUp-start)) .auth-tabs { margin-top: 44px; }
+
+/* Một bề mặt: bỏ nền, viền, bóng của thẻ Clerk */
+.auth-sheet .cl-rootBox, .auth-sheet .cl-cardBox, .auth-sheet .cl-card {
+  width: 100% !important; max-width: 100% !important; margin: 0 !important;
+  overflow: visible !important; background: none !important; border: 0 !important;
+  border-radius: 0 !important; box-shadow: none !important;
+}
+.auth-sheet .cl-card { padding: 0 !important; gap: 16px !important; }
+.auth-sheet .cl-main { gap: 16px !important; }
+.auth-sheet .cl-signIn-start .cl-header, .auth-sheet .cl-signUp-start .cl-header { display: none !important; }
+.auth-sheet .cl-headerTitle { font: 600 24px/1.2 var(--font-display) !important; color: var(--ink-900) !important; }
+
+/* Chân: chỉ còn dòng "Secured by Clerk" nhỏ, nhạt */
+.auth-sheet .cl-footer, .auth-sheet .cl-footer * { background: none !important; box-shadow: none !important; border: 0 !important; }
+.auth-sheet .cl-footer { margin: 14px 0 0 !important; padding: 0 !important; }
+.auth-sheet .cl-footer > div { padding: 0 !important; margin: 0 !important; }
+.auth-sheet .cl-footer p, .auth-sheet .cl-footer a, .auth-sheet .cl-footer span { font-size: 12px !important; color: var(--ink-400) !important; }
+
+/* Nút mạng xã hội */
+.auth-sheet .cl-socialButtons { display: flex !important; flex-direction: column !important; gap: 10px !important; }
+.auth-sheet .cl-socialButtonsBlockButton {
+  width: 100% !important; height: 50px !important; min-height: 50px !important; padding: 0 12px !important;
+  justify-content: center !important;
+  font: 600 14.5px var(--font-ui) !important;
+  background: var(--card) !important; border: 1px solid var(--line-200) !important; border-radius: 14px !important;
+  box-shadow: none !important; color: var(--ink-900) !important;
+}
+.auth-sheet .cl-socialButtonsBlockButton > span { display: flex !important; align-items: center; justify-content: center !important; gap: 10px !important; }
+.auth-sheet .cl-socialButtonsBlockButton > span > span:has(> .cl-providerIcon) { display: flex; flex: 0 0 auto; width: auto !important; }
+.auth-sheet .cl-socialButtonsBlockButton > span > span:has(> .cl-providerIcon[style*="display: none"]) { display: none; }
+.auth-sheet .cl-providerIcon { width: 20px !important; height: 20px !important; }
+.auth-sheet .cl-socialButtonsBlockButtonText { font: 600 14.5px var(--font-ui) !important; color: var(--ink-900) !important; white-space: nowrap; }
+
+.auth-sheet .cl-dividerLine { background: var(--line-200) !important; height: 1px !important; }
+.auth-sheet .cl-dividerText { font: 400 12.5px var(--font-ui) !important; color: var(--ink-400) !important; }
+
+/* Ô nhập */
+.auth-sheet .cl-formFieldLabel { font: 600 13px var(--font-ui) !important; color: var(--ink-700) !important; text-transform: none !important; letter-spacing: 0 !important; margin: 0 !important; }
+.auth-sheet .cl-formField > div { gap: 7px !important; }
+.auth-sheet .cl-form, .auth-sheet .cl-form > div:not(.cl-otpCodeField) { gap: 14px !important; }
+.auth-sheet .cl-formFieldInput {
+  height: 50px !important; min-height: 50px !important; padding-left: 15px !important;
+  background: var(--card) !important; border: 1px solid var(--line-200) !important; border-radius: 14px !important;
+  box-shadow: none !important; color: var(--ink-900) !important; outline: none !important;
+}
+.auth-sheet .cl-formFieldInput:focus { border-color: var(--son-500) !important; box-shadow: 0 0 0 3px rgba(168, 50, 70, 0.18) !important; }
+.auth-sheet .cl-formFieldInput[data-auth-invalid] { border-color: var(--danger-500) !important; }
+.auth-sheet .cl-formFieldRow:has(> .auth-error) { flex-direction: column !important; gap: 0 !important; }
+.auth-error { display: flex; align-items: center; gap: 5px; margin-top: 6px; font: 400 12.5px var(--font-ui); color: var(--danger-500); }
+.auth-error svg { flex: 0 0 auto; }
+
+/* Nút chính */
+.auth-sheet .cl-formButtonPrimary {
+  height: 50px !important; min-height: 50px !important; border: 0 !important; border-radius: 999px !important;
+  background: var(--son-500) !important; color: var(--fg-on-primary) !important; box-shadow: var(--shadow-rose) !important;
+  font: 700 15px var(--font-ui) !important;
+}
+/* Rê chuột: chỉ đổi màu khi con trỏ thật sự di trên nút, không phải khi bước mới hiện ra dưới con trỏ đang đứng yên
+   (sheet bám đáy nên nút "Tiếp tục" của bước sau nằm đúng chỗ vừa bấm). */
+.auth-sheet .cl-formButtonPrimary[data-auth-hover]:hover { background: var(--son-600) !important; }
+.auth-sheet .cl-formButtonPrimary::after { display: none !important; }
+
+/* Vùng chạm >= 44px cho các link và nút nhỏ của Clerk */
+.auth-sheet .cl-formFieldAction, .auth-sheet .cl-backLink, .auth-sheet .cl-formResendCodeLink,
+.auth-sheet .cl-alternativeMethodsBlockButton {
+  min-width: 44px !important; min-height: 44px !important;
+  display: inline-flex !important; align-items: center !important; justify-content: center;
+}
+.auth-sheet .cl-alternativeMethodsBlockButton {
+  width: 100%; height: 50px !important; background: var(--card) !important; border: 1px solid var(--line-200) !important;
+  border-radius: 14px !important; box-shadow: none !important; color: var(--ink-900) !important;
+}
+.auth-sheet .cl-formFieldInputShowPasswordButton { min-width: 44px !important; min-height: 44px !important; }
+.auth-sheet .cl-otpCodeFieldInput { height: 44px !important; }
+.auth-sheet input[autocomplete="one-time-code"] { min-height: 44px !important; }
+.auth-sheet .cl-identityPreviewEditButton { position: relative; }
+.auth-sheet .cl-identityPreviewEditButton::before { content: ''; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
