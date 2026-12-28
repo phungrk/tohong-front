@@ -5,6 +5,7 @@ import { confirmedAmount } from '../journey.js';
 import { budgetQueue, pageLeaving } from '../budget/writeQueue.js';
 import { readMarks, writeMark, judgePresses, goneIds, assumeUnsaved } from '../budget/pressMarks.js';
 import { settleChain, settledCat } from '../budget/vendorChain.js';
+import { recallSaved, keepSaved, forgetSaved } from '../vendorMemory.js';
 
 // Cùng danh sách + thứ tự với BUDGET_TEMPLATE (edge/lib/budgetCategories.js), trừ "reserve"
 // (dự phòng phát sinh — không có vendor tương ứng). icon/color đồng bộ với CAT_META (useBudget.js).
@@ -31,6 +32,8 @@ const EMPTY_CAT = { shortlisted: [], confirmed: null };
 const storageKey = (id) => (id ? `th_vendors_${id}` : null);
 
 function loadSaved(coupleId) {
+  const kept = recallSaved(coupleId); // lần ghi gần nhất không xuống được máy: bản trong bộ nhớ mới hơn (T-354)
+  if (kept) return { ...kept };
   try {
     const k = storageKey(coupleId);
     if (!k) return {};
@@ -97,7 +100,13 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
   // Persist whenever saved or coupleId changes
   useEffect(() => {
     if (!coupleId) return;
-    try { localStorage.setItem(storageKey(coupleId), JSON.stringify(saved)); } catch {}
+    try {
+      localStorage.setItem(storageKey(coupleId), JSON.stringify(saved));
+      forgetSaved(coupleId);
+    } catch {
+      // Bị chặn lưu trữ: giữ trong trang để còn thấy sau khi khách đăng nhập. Bản rỗng lúc mới dựng không được đè.
+      if (Object.keys(saved).length) keepSaved(coupleId, saved);
+    }
   }, [saved, coupleId]);
 
   // Một lần ghi của hàng chung: GET budget → sửa khoản vendor của một hạng mục → PUT. Lỗi thì ném ra.

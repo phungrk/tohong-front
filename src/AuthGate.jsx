@@ -9,7 +9,7 @@ import {
 import { viVN } from '@clerk/localizations';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App.jsx';
-import { setTokenProvider, clearGuestToken, peekGuestToken, api } from './api.js';
+import { setTokenProvider, clearGuestToken, peekGuestToken, probeStorage, api } from './api.js';
 import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
 import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
@@ -17,6 +17,7 @@ import { identify } from './analytics.js';
 import { leavePage } from './nav.js';
 import { AuthSheet } from './ui/AuthSheet.jsx';
 import { AuthDone } from './ui/AuthDone.jsx';
+import { ClaimWarning } from './ui/ClaimWarning.jsx';
 import { watchSignInTurns, noteSocialReturn, dropDone } from './ui/authDone.js';
 import { setOwner as setChatOwner } from './unanswered.js';
 
@@ -24,7 +25,18 @@ import { setOwner as setChatOwner } from './unanswered.js';
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
 // Chuyển trang cùng nguồn của Clerk: như mặc định, trừ khi modal đăng nhập còn trong lịch sử thì dọn trước (T-348).
-const clerkNavigate = (to, { windowNavigate }) => leavePage(to, windowNavigate);
+// Trình duyệt chặn lưu trữ: đăng nhập xong thì ở lại trang, vì tải lại là mất token khách và vendor đã lưu (T-354).
+// Không tự lùi lịch sử ở đây: đổi địa chỉ khi form Clerk còn dựng thì form tự chuyển sang trang đăng nhập của Clerk.
+// Sheet tự gỡ khi đã đăng nhập và lớp của nó lùi lịch sử lúc đó.
+// Đăng xuất cũng đi qua đây nhưng lúc đó không còn phiên nào đang hoạt động: vẫn chuyển trang như cũ.
+const clerkNavigate = (to, { windowNavigate }) => {
+  const signedIn = !!window.Clerk?.client?.sessions?.some((s) => s.status === 'active');
+  if (signedIn && probeStorage()) {
+    const at = new URL(to, window.location.href);
+    if (at.origin === window.location.origin && at.pathname === window.location.pathname && !at.hash) return Promise.resolve();
+  }
+  return leavePage(to, windowNavigate);
+};
 
 // Gói chữ tiếng Việt, chỉnh vài câu theo sheet Tơ Hồng (T-350).
 const SOCIAL_LABEL = 'Tiếp tục với {{provider|titleize}}';
@@ -63,6 +75,9 @@ function AuthRouter() {
   // T-315: câu chưa trả lời thuộc về đúng một người (tài khoản hoặc khách); chạy trước khi cây của người đó dựng.
   if (isLoaded && !isSignedIn) setChatOwner(null);
   else if (isLoaded && user) setChatOwner(user.id);
+
+  // Đăng nhập xong thì sheet coi như đã đóng. Khi trang không tải lại (T-354), giữ state này sẽ làm sheet tự mở lại lúc phiên hết.
+  if (isSignedIn && signIn) setSignIn(null);
 
   // Dòng báo "dữ liệu dùng thử chưa gộp được" thuộc về lượt đăng xuất vừa rồi: người khác đăng nhập (dòng báo bị gỡ) thì xoá cờ,
   // để phiên sau hết hạn không làm nó hiện lại. Tải lại trang không qua đây (lúc đó vẫn chưa đăng nhập) nên cờ và mốc hẹn giờ được giữ.
@@ -145,6 +160,7 @@ function AuthedApp({ onShowSignIn }) {
 
   const claimedFor = useRef(null);
   const [claimFailed, setClaimFailed] = useState(false);
+  const [warnLost, setWarnLost] = useState(false); // gộp lỗi trên trình duyệt chặn lưu trữ: dữ liệu khách chỉ còn trong trang (T-354)
 
   useEffect(() => {
     if (!isLoaded || !user) return;
@@ -170,6 +186,7 @@ function AuthedApp({ onShowSignIn }) {
         .catch((e) => { // claim thất bại không block app; chưa lưu được thì không có màn "xong"
           if (e?.status || !unloading) dropDone();
           setClaimFailed(true);
+          setWarnLost(probeStorage());
         })
         .finally(() => {
           window.removeEventListener('beforeunload', onUnload);
@@ -209,6 +226,7 @@ function AuthedApp({ onShowSignIn }) {
 
   return (
     <>
+      {warnLost && <ClaimWarning />}
       <App isGuest={false} onShowSignIn={onShowSignIn} onLogout={() => { setSignOutFailed(false); setConfirmOpen(true); }} />
       {confirmOpen && (
         <LogoutDialog busy={signingOut} onConfirm={confirmSignOut} onCancel={() => { if (!busyRef.current) setConfirmOpen(false); }} />

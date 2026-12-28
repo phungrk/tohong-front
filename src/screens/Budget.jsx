@@ -432,7 +432,7 @@ function BudgetCatDetail({ cat, bud, vendorCtx, onBack, onOpenVendorChat, onOpen
   return (
     <div style={{ padding: '0 16px 32px' }}>
       {/* Header */}
-      <div style={{ margin: '0 -16px', position: 'sticky', top: 0, zIndex: 30, background: 'rgba(252,248,243,0.97)' }}>
+      <div style={{ margin: '0 -16px', position: 'sticky', top: 'var(--claim-h, 0px)', zIndex: 30, background: 'rgba(252,248,243,0.97)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 16px 12px' }}>
         <button onClick={onBack} aria-label="Quay lại" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
           <Icon name="chevron-left" size={24} color="var(--ink-700)" />
@@ -774,7 +774,7 @@ export function ScreenBudget({
     return (
       <div style={{ flex: 1, background: 'var(--paper)' }}>
         <div style={{ padding: '0 16px 32px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 16px 12px', margin: '0 -16px', position: 'sticky', top: 0, zIndex: 30, background: 'rgba(252,248,243,0.97)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 16px 12px', margin: '0 -16px', position: 'sticky', top: 'var(--claim-h, 0px)', zIndex: 30, background: 'rgba(252,248,243,0.97)' }}>
             <button onClick={() => onOpenCat(null)} aria-label="Quay lại" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
               <Icon name="chevron-left" size={24} color="var(--ink-700)" />
             </button>
@@ -807,7 +807,7 @@ export function ScreenBudget({
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--paper)' }}>
       {/* Sticky header */}
-      <div style={{ position: 'sticky', top: 0, zIndex: 30, flexShrink: 0, background: 'rgba(252,248,243,0.96)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', borderBottom: compact ? '1px solid var(--line-100)' : '1px solid transparent', transition: 'border-color .2s' }}>
+      <div style={{ position: 'sticky', top: 'var(--claim-h, 0px)', zIndex: 30, flexShrink: 0, background: 'rgba(252,248,243,0.96)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', borderBottom: compact ? '1px solid var(--line-100)' : '1px solid transparent', transition: 'border-color .2s' }}>
         {/* Row 1 — always visible */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 'var(--header-pt) 16px 10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
