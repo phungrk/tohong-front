@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:auth-email": "node --test scripts/test-auth-email.mjs",
+    "test:auth-done": "node --test scripts/test-auth-done.mjs",
     "test:plan": "node --test scripts/test-plan-t320.mjs",
     "test:unanswered": "node --test scripts/test-unanswered.mjs",
     "test:journey": "node --test scripts/test-journey.mjs",
