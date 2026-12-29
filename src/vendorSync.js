@@ -50,6 +50,7 @@ let signedOut = false;
 let epoch = 0; // tăng khi đăng xuất: yêu cầu đang bay không được ghi lại gì lên máy
 let version = 0; // tăng khi hàng chờ đổi: bản đọc bắt đầu trước đó là bản cũ
 let running = null; // { couple, done }
+let holding = null; // đang đưa danh sách trên máy lên: chưa gửi gì, để phần cũ đi trước thay đổi mới bấm
 let mine = null; // hồ sơ thuộc tài khoản, theo lần đọc /api/me gần nhất
 const guests = new Set();
 
@@ -87,6 +88,7 @@ async function drain(c, at) {
 }
 
 export function flush() {
+  if (holding) return holding.then(flush);
   if (!couple || signedOut) return Promise.resolve(true);
   if (running && running.couple === couple) return running.done;
   const run = { couple };
@@ -172,14 +174,17 @@ export function unsentAnything() {
 }
 
 // H4: đưa danh sách trên máy của các hồ sơ thuộc tài khoản lên hồ sơ đang hiện, mỗi danh sách đúng một lần.
-// `lists` chụp trước khi hỏi máy chủ: thay đổi bấm trong lúc chờ đã nằm trong hàng, không được gộp lại lần nữa.
-async function handOver(target, lists, at) {
+// `lists` và `before` (số thay đổi còn từ lần trước) chụp trước khi hỏi máy chủ: thay đổi bấm trong lúc chờ đã nằm trong hàng,
+// phần đưa lên được xếp TRƯỚC chúng để không đảo thứ tự (vd vừa bỏ thì không bị phần gộp đưa trở lại).
+async function handOver(target, lists, before, at) {
   let ids = [target];
   try {
     mine = (await within(api.getMe(), TIMEOUT_MS)).couples.map((x) => x.couple_id);
     ids = [target, ...mine.filter((id) => id !== target)];
   } catch { /* các hồ sơ khác để lần mở sau */ }
   if (at !== epoch) return;
+  const merges = [];
+  const handed = [];
   for (const id of ids) {
     if (read(doneKey(id), null)) continue;
     const guest = guests.has(id) || !!read(GUEST + id, null);
@@ -187,9 +192,17 @@ async function handOver(target, lists, at) {
       for (const v of c?.shortlisted || []) {
         if (v?.id == null || v.id === '') continue;
         const vendor = { ...v, id: String(v.id) };
-        push(target, { op: 'merge', cat, vendor, confirmed: c.confirmed?.id === v.id, guest });
+        merges.push({ op: 'merge', cat, vendor, confirmed: c.confirmed?.id === v.id, guest, opId: looseId() });
       }
     }
+    handed.push(id);
+  }
+  if (merges.length) {
+    const queue = pending(target);
+    write(opsKey(target), [...queue.slice(0, before), ...merges, ...queue.slice(before)]);
+    version += 1;
+  }
+  for (const id of handed) {
     write(doneKey(id), 1);
     guests.delete(id);
     write(GUEST + id, null);
@@ -208,8 +221,14 @@ export function start(c, next) {
   started.add(c);
   set({ unsent: !!read(failKey(c), null) && pending(c).length > 0, unread: false });
   const lists = machineLists();
+  const before = pending(c).length;
   const at = epoch;
-  handOver(c, lists, at).then(flush).then(pull);
+  const turn = (holding || Promise.resolve())
+    .then(() => handOver(c, lists, before, at))
+    .catch((e) => { console.error(e); })
+    .finally(() => { if (holding === turn) holding = null; });
+  holding = turn;
+  turn.then(flush).then(pull);
 }
 
 export function stop() {
@@ -223,6 +242,7 @@ export function reset() {
   epoch += 1;
   signedOut = true;
   running = null;
+  holding = null;
   mine = null;
   mem.clear();
   guests.clear();
