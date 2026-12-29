@@ -5,6 +5,7 @@ import { SignIn, SignUp } from '@clerk/clerk-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStepLayer } from '../nav.js';
+import { isStorageBlocked } from '../api.js';
 import { useOutsideFrameDismiss } from './useOutsideFrameDismiss.js';
 import { ThreadMark } from './atoms.jsx';
 import { Icon } from './Icon.jsx';
@@ -16,6 +17,9 @@ const INTRO = {
   up: ['Giữ trọn kế hoạch cưới', 'Đăng ký miễn phí để không mất ngân sách, khách mời và các vendor đã lưu.'],
   in: ['Mừng bạn trở lại', 'Đăng nhập để tiếp tục kế hoạch cưới của hai bạn.'],
 };
+// T-354: trình duyệt chặn lưu trữ thì chỉ hứa phần giữ được.
+const INTRO_UP_BLOCKED = ['Tạo tài khoản của bạn', 'Đăng ký bằng email ngay tại đây để chuyển ngân sách và khách mời vào tài khoản. Vendor đã lưu không giữ được qua lần tải lại trang.'];
+const SOCIAL_WARN = 'Dùng Google hoặc Facebook phải rời trang này nên dữ liệu bạn vừa nhập sẽ mất. Dùng email thì không phải rời trang.';
 
 const APPEARANCE = {
   layout: { socialButtonsVariant: 'blockButton', socialButtonsPlacement: 'top' },
@@ -37,6 +41,9 @@ function typeInto(input, value) {
 export function AuthSheet({ onClose, forced = false, initialTab = 'in', opener = null }) {
   const [mode, setMode] = useState(initialTab);
   const [error, setError] = useState(null); // { msg, row, input }
+  const [noSocial, setNoSocial] = useState(false); // form đã sang bước không còn nút Google/Facebook
+  const blocked = !forced && isStorageBlocked(); // modal bắt buộc: khách chưa nhập gì, không có gì để mất
+  const [title, desc] = blocked && mode === 'up' ? INTRO_UP_BLOCKED : INTRO[mode];
   const { ready, restart } = useStepLayer(onClose, { history: !forced });
   // Chạm vào sheet (nằm ngoài khung app) không được đóng tờ đang mở phía dưới.
   useOutsideFrameDismiss(() => {});
@@ -65,6 +72,7 @@ export function AuthSheet({ onClose, forced = false, initialTab = 'in', opener =
         if (img.complete && !img.naturalWidth) img.style.display = 'none';
       }
       setError((cur) => (cur && !cur.input.isConnected ? null : cur));
+      setNoSocial(!!root.querySelector('.cl-card') && !root.querySelector(`${START}, .cl-socialButtons`));
       const input = startEmail(root);
       if (!input) return;
       input.setAttribute('inputmode', 'email');
@@ -157,13 +165,14 @@ export function AuthSheet({ onClose, forced = false, initialTab = 'in', opener =
         <div className="auth-handle" />
         <div className="auth-intro">
           <span className="auth-mark"><ThreadMark size={28} /></span>
-          <h2>{INTRO[mode][0]}</h2>
-          <p>{INTRO[mode][1]}</p>
+          <h2>{title}</h2>
+          <p>{desc}</p>
         </div>
         <div className="auth-tabs">
           {tab('up', 'Đăng ký')}
           {tab('in', 'Đăng nhập')}
         </div>
+        {blocked && !noSocial && <p className="auth-social-warn">{SOCIAL_WARN}</p>}
         {ready && <Form key={mode} routing="hash" appearance={APPEARANCE} />}
         {error && createPortal(
           <div className="auth-error" role="alert">

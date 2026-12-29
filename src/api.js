@@ -73,6 +73,17 @@ export function subscribeStorageBlocked(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
+// Thăm dò mà không sinh token khách (T-354: dùng khi đã đăng nhập, sinh token ở đó là thêm một lượt gộp thừa).
+export function probeStorage() {
+  if (storageBlocked) return true;
+  try {
+    localStorage.setItem('th_probe', '1');
+    localStorage.removeItem('th_probe');
+  } catch {
+    setBlocked();
+  }
+  return storageBlocked;
+}
 export function isStorageBlocked() {
   getGuestToken(); // đảm bảo đã thăm dò localStorage
   return storageBlocked;

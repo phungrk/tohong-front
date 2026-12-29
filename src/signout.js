@@ -3,6 +3,7 @@
 import { peekGuestToken, clearGuestToken, resetTokenProvider } from './api.js';
 import { reset as resetAnalytics } from './analytics.js';
 import { reset as resetUnanswered } from './unanswered.js';
+import { resetSaved } from './vendorMemory.js';
 
 // Khoá của thiết bị (chỉ ở localStorage): không thuộc tài khoản, không bị xoá.
 const DEVICE_KEYS = ['th_guest_token', 'th_anon_id', 'th_install_hint_off'];
@@ -29,6 +30,7 @@ export function clearAccountKeys() {
   wipe(localStorage, true);
   wipe(sessionStorage, false);
   resetUnanswered(); // bản trong bộ nhớ app và các yêu cầu đang chờ
+  resetSaved(); // vendor giữ trong trang khi bị chặn lưu trữ (T-354)
 }
 
 export function setNoticeFlag(on) {
