@@ -8,6 +8,7 @@ import { settleChain, settledCat } from '../budget/vendorChain.js';
 import { recallSaved, keepSaved, forgetSaved } from '../vendorMemory.js';
 import * as sync from '../vendorSync.js';
 import { overlay, mergeRemote } from '../vendorMerge.js';
+import { looseId } from '../uuid.js';
 
 // Cùng danh sách + thứ tự với BUDGET_TEMPLATE (edge/lib/budgetCategories.js), trừ "reserve"
 // (dự phòng phát sinh — không có vendor tương ứng). icon/color đồng bộ với CAT_META (useBudget.js).
@@ -28,6 +29,14 @@ const VendorCtx = createContext(null);
 
 const EMPTY_CAT = { shortlisted: [], confirmed: null };
 const NOTE_MAX = 2000;
+
+// Thay đổi danh sách ứng với một lần bấm mà bảng ngân sách nhận (T-355). Cùng opId ở mọi lần gửi. Không mang ghi chú.
+function pressOp(cat, p) {
+  if (!p.add) return { op: p.unlist ? 'remove' : 'unconfirm', cat, id: p.id, opId: p.opId };
+  const vendor = { ...p.add };
+  delete vendor.note;
+  return { op: 'confirm', cat, id: p.add.id, vendor, opId: p.opId };
+}
 
 // confirmedAmount (quy đổi giá venue theo bàn → tổng chi phí) nằm ở ../journey.js
 // để dùng chung với priceBand của sự kiện vendor_viewed. Kết quả không đổi.
@@ -134,7 +143,8 @@ export function VendorProvider({ coupleId, isGuest = false, savedGuests = null, 
   }, [saved, coupleId]);
 
   // Một lần ghi của hàng chung: GET budget → sửa khoản vendor của một hạng mục → PUT. Lỗi thì ném ra.
-  const writeBudgetItem = async (budgetCatId, { removeIds, add }) => {
+  const writeBudgetItem = async (budgetCatId, press) => {
+    const { removeIds, add } = press;
     const data = await api.getBudget(coupleId);
     if (!data) return null;
     let changed = !!add;
@@ -156,7 +166,10 @@ export function VendorProvider({ coupleId, isGuest = false, savedGuests = null, 
       return { ...cat, items };
     });
     const out = { categories, total_tr: data.total_tr, guests: data.guests, mung_tr: data.mung_tr };
-    if (changed) await api.putBudget(coupleId, out); // huỷ/bỏ khoản máy chủ chưa có thì không còn gì để ghi
+    // T-355: tài khoản theo bảng ngân sách ngay trong cùng lời ghi, kể cả khi trang bị rời trước khi có trả lời.
+    const queued = isGuest ? null : sync.carry(coupleId);
+    const body = queued ? { ...out, vendorOps: [...queued, pressOp(budgetCatId, press)] } : out;
+    if (changed) await api.putBudget(coupleId, body); // huỷ/bỏ khoản máy chủ chưa có thì không còn gì để ghi
     return out;
   };
 
@@ -185,12 +198,10 @@ export function VendorProvider({ coupleId, isGuest = false, savedGuests = null, 
   // Lần bấm mà ngân sách đã nhận thì tài khoản theo đúng kết quả đó (H5). Lần không lưu được thì không gửi gì.
   // resaved: chỉ với lần bỏ trong trang này. Lần bỏ còn dở từ lần mở trước thì màn vừa được dựng lại với vendor đó, không phải lưu lại.
   const syncPress = (catId, p, { resaved = true } = {}) => {
-    if (p.add) syncOp({ op: 'confirm', cat: catId, id: p.add.id, vendor: p.add });
-    else if (p.unlist) {
-      syncOp({ op: 'remove', cat: catId, id: p.id });
-      const again = resaved && savedRef.current[catId]?.shortlisted.find((v) => v.id === p.id); // đã lưu lại trong lúc chờ
-      if (again) syncOp({ op: 'add', cat: catId, vendor: again });
-    } else syncOp({ op: 'unconfirm', cat: catId, id: p.id });
+    syncOp(pressOp(catId, p));
+    if (!p.unlist) return;
+    const again = resaved && savedRef.current[catId]?.shortlisted.find((v) => v.id === p.id); // đã lưu lại trong lúc chờ
+    if (again) syncOp({ op: 'add', cat: catId, vendor: again });
   };
 
   const reconcile = (id, doc) => {
@@ -229,6 +240,7 @@ export function VendorProvider({ coupleId, isGuest = false, savedGuests = null, 
         : { base: cur.confirmed, baseList: cur.shortlisted, presses: [], left: 0 };
       chainsRef.current.set(catId, chain);
     }
+    press.opId = looseId();
     chain.presses.push(press);
     chain.left += 1;
     const mark = () => writeMark(coupleId, 'pending', catId, { base: chain.base, baseList: chain.baseList, presses: chain.presses });

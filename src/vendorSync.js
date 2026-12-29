@@ -100,8 +100,15 @@ export function flush() {
 export function push(c, op) {
   if (signedOut || !started.has(c)) return;
   version += 1;
-  write(opsKey(c), [...pending(c), { ...op, opId: looseId() }]);
+  write(opsKey(c), [...pending(c), { ...op, opId: op.opId || looseId() }]);
   setTimeout(flush, 0);
+}
+
+// Thay đổi còn chờ, để đi cùng lần ghi bảng ngân sách (cùng thứ tự, cùng opId: gửi lại không áp hai lần). null = không đi cùng.
+export function carry(c) {
+  if (signedOut || holding || !started.has(c)) return null;
+  const ops = pending(c);
+  return ops.length < BATCH ? ops : null;
 }
 
 async function pull() {
