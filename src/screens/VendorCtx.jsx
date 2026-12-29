@@ -183,11 +183,12 @@ export function VendorProvider({ coupleId, isGuest = false, savedGuests = null, 
 
   // T-336: mỗi lần đọc được ngân sách, đối chiếu phần còn dở từ lần mở trước. Chỉ sửa trên máy, không ghi máy chủ.
   // Lần bấm mà ngân sách đã nhận thì tài khoản theo đúng kết quả đó (H5). Lần không lưu được thì không gửi gì.
-  const syncPress = (catId, p) => {
+  // resaved: chỉ với lần bỏ trong trang này. Lần bỏ còn dở từ lần mở trước thì màn vừa được dựng lại với vendor đó, không phải lưu lại.
+  const syncPress = (catId, p, { resaved = true } = {}) => {
     if (p.add) syncOp({ op: 'confirm', cat: catId, id: p.add.id, vendor: p.add });
     else if (p.unlist) {
       syncOp({ op: 'remove', cat: catId, id: p.id });
-      const again = savedRef.current[catId]?.shortlisted.find((v) => v.id === p.id); // đã lưu lại trong lúc chờ
+      const again = resaved && savedRef.current[catId]?.shortlisted.find((v) => v.id === p.id); // đã lưu lại trong lúc chờ
       if (again) syncOp({ op: 'add', cat: catId, vendor: again });
     } else syncOp({ op: 'unconfirm', cat: catId, id: p.id });
   };
@@ -198,7 +199,7 @@ export function VendorProvider({ coupleId, isGuest = false, savedGuests = null, 
       staleRef.current.delete(catId);
       const open = stale.presses.filter((p) => p.stale && p.ok === undefined);
       const late = judgePresses(doc, catId, stale.presses);
-      open.filter((p) => p.ok).forEach((p) => syncPress(catId, p)); // trước mọi lần bấm mới, đúng thứ tự
+      open.filter((p) => p.ok).forEach((p) => syncPress(catId, p, { resaved: false })); // trước mọi lần bấm mới, đúng thứ tự
       if (chainsRef.current.has(catId)) return; // đã bấm tiếp: chuỗi mới mang theo các lần này và tự kết
       writeMark(coupleId, 'pending', catId, null);
       if (late) writeMark(coupleId, 'late', catId, late);
