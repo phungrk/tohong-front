@@ -6,6 +6,8 @@ import { budgetQueue, pageLeaving } from '../budget/writeQueue.js';
 import { readMarks, writeMark, judgePresses, goneIds, assumeUnsaved } from '../budget/pressMarks.js';
 import { settleChain, settledCat } from '../budget/vendorChain.js';
 import { recallSaved, keepSaved, forgetSaved } from '../vendorMemory.js';
+import * as sync from '../vendorSync.js';
+import { overlay, mergeRemote } from '../vendorMerge.js';
 
 // Cùng danh sách + thứ tự với BUDGET_TEMPLATE (edge/lib/budgetCategories.js), trừ "reserve"
 // (dự phòng phát sinh — không có vendor tương ứng). icon/color đồng bộ với CAT_META (useBudget.js).
@@ -25,6 +27,7 @@ export const VENDOR_CATEGORIES = [
 const VendorCtx = createContext(null);
 
 const EMPTY_CAT = { shortlisted: [], confirmed: null };
+const NOTE_MAX = 2000;
 
 // confirmedAmount (quy đổi giá venue theo bàn → tổng chi phí) nằm ở ../journey.js
 // để dùng chung với priceBand của sự kiện vendor_viewed. Kết quả không đổi.
@@ -42,7 +45,9 @@ function loadSaved(coupleId) {
   } catch { return {}; }
 }
 
-export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, children }) {
+export function VendorProvider({ coupleId, isGuest = false, savedGuests = null, onBudgetSync, children }) {
+  // T-355: người đã đăng nhập, mỗi thay đổi danh sách được gửi lên tài khoản.
+  const syncOp = (op) => { if (!isGuest && coupleId) sync.push(coupleId, op); };
   const [saved, setSavedState] = useState({});
   const savedRef = useRef(saved); // bản mới nhất, cập nhật đồng bộ
   const setSaved = (next) => {
@@ -97,6 +102,25 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
     if (savedGuests) setGuests(savedGuests.n);
   }
 
+  useEffect(() => {
+    if (coupleId && isGuest && Object.values(saved).some((c) => c.shortlisted?.length)) sync.markGuest(coupleId);
+  }, [saved, coupleId, isGuest]);
+
+  // Phải đứng trước phần ghi xuống máy: lúc bắt đầu, bản trên máy còn nguyên để đưa lên (H4).
+  useEffect(() => {
+    if (!coupleId || isGuest) return undefined;
+    sync.start(coupleId, {
+      apply: (items, ops) => {
+        const busy = new Map([...staleRef.current, ...chainsRef.current].map(([catId, chain]) => [
+          catId, new Set(chain.presses.filter((p) => p.unlist).map((p) => p.id)),
+        ]));
+        setSaved((prev) => mergeRemote(prev, overlay(items, ops), busy));
+      },
+      budgetChanged: () => syncRef.current?.(),
+    });
+    return () => sync.stop();
+  }, [coupleId, isGuest]);
+
   // Persist whenever saved or coupleId changes
   useEffect(() => {
     if (!coupleId) return;
@@ -119,7 +143,8 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
       let items = (cat.items || []).filter((it) => !removeIds.some((id) => it.id === `vendor_${id}`));
       if (items.length !== (cat.items || []).length) changed = true;
       if (add) {
-        items = items.filter((it) => it.id !== `vendor_${add.id}`);
+        // Đã đăng nhập: máy khác có thể đã chốt vendor mà máy này chưa biết; hạng mục chỉ giữ một khoản vendor (T-355 H3).
+        items = items.filter((it) => (isGuest ? it.id !== `vendor_${add.id}` : !String(it.id).startsWith('vendor_')));
         items = [...items, {
           id: `vendor_${add.id}`,
           name: add.name,
@@ -157,11 +182,23 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
   };
 
   // T-336: mỗi lần đọc được ngân sách, đối chiếu phần còn dở từ lần mở trước. Chỉ sửa trên máy, không ghi máy chủ.
+  // Lần bấm mà ngân sách đã nhận thì tài khoản theo đúng kết quả đó (H5). Lần không lưu được thì không gửi gì.
+  const syncPress = (catId, p) => {
+    if (p.add) syncOp({ op: 'confirm', cat: catId, id: p.add.id, vendor: p.add });
+    else if (p.unlist) {
+      syncOp({ op: 'remove', cat: catId, id: p.id });
+      const again = savedRef.current[catId]?.shortlisted.find((v) => v.id === p.id); // đã lưu lại trong lúc chờ
+      if (again) syncOp({ op: 'add', cat: catId, vendor: again });
+    } else syncOp({ op: 'unconfirm', cat: catId, id: p.id });
+  };
+
   const reconcile = (id, doc) => {
     if (id !== coupleId) return;
     [...staleRef.current].forEach(([catId, stale]) => {
       staleRef.current.delete(catId);
+      const open = stale.presses.filter((p) => p.stale && p.ok === undefined);
       const late = judgePresses(doc, catId, stale.presses);
+      open.filter((p) => p.ok).forEach((p) => syncPress(catId, p)); // trước mọi lần bấm mới, đúng thứ tự
       if (chainsRef.current.has(catId)) return; // đã bấm tiếp: chuỗi mới mang theo các lần này và tự kết
       writeMark(coupleId, 'pending', catId, null);
       if (late) writeMark(coupleId, 'late', catId, late);
@@ -171,6 +208,7 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
       const held = (doc.categories || []).find((c) => c.id === catId)?.items?.some((it) => it.id === `vendor_${vendor.id}`);
       if (!held || chainsRef.current.has(catId) || savedRef.current[catId]?.confirmed?.id === vendor.id) return;
       setSaved((prev) => ({ ...prev, [catId]: settledCat(prev[catId] || EMPTY_CAT, [vendor], vendor) }));
+      syncOp({ op: 'confirm', cat: catId, id: vendor.id, vendor });
     });
   };
   const reconcileRef = useRef(reconcile);
@@ -204,6 +242,7 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
         if (!ok && pageLeaving()) return; // trình duyệt huỷ yêu cầu vì rời trang: giữ dấu cho lần mở lại
         press.ok = ok;
         if (ok) syncRef.current?.();
+        if (ok) syncPress(catId, press);
         chain.left -= 1;
         if (chain.left) { mark(); return; } // còn lần bấm sau đang chờ: màn giữ như đã bấm
         chainsRef.current.delete(catId);
@@ -229,12 +268,13 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
     const chain = chainsRef.current.get(catId) || staleRef.current.get(catId);
     const active = before.confirmed?.id === id;
     // Vendor không đang chốt, cũng không nằm trong lần ghi nào đang chờ: ngân sách không có gì phải đổi.
-    if (!add && !active && chain?.base?.id !== id && !chain?.presses.some((p) => p.id === id)) return;
+    if (!add && !active && chain?.base?.id !== id && !chain?.presses.some((p) => p.id === id)) return false;
     // "Chốt" thay khoản vendor đang có, kể cả khoản còn lại do lần đổi trước ghi không được.
     const removeIds = add
       ? [...new Set([before.confirmed?.id, chain?.base?.id, ...(chain?.presses.map((p) => p.id) || []), ...after.shortlisted.map((v) => v.id)].filter(Boolean))]
       : [id];
     pushVendorOp(catId, before, { seq: ++seqRef.current, id, add, active, unlist, removeIds });
+    return true;
   };
 
   // "Thử lại": làm lại mọi thao tác lỗi đang báo, theo thứ tự bấm. Câu báo còn tới khi ghi được.
@@ -262,6 +302,7 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
       if (cat.shortlisted.some((v) => v.id === vendor.id)) return prev;
       return { ...prev, [catId]: { ...cat, shortlisted: [...cat.shortlisted, vendor] } };
     });
+    if (isNew) syncOp({ op: 'add', cat: catId, vendor });
     if (isNew) track('vendor_saved', { journey: 'vendor', vendor_id: vendor.id, category: catId, source });
   };
 
@@ -273,7 +314,8 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
       shortlisted: cat.shortlisted.filter((v) => v.id !== vendorId),
       confirmed: wasConfirmed ? null : cat.confirmed,
     };
-    applyVendorOp(catId, cat, after, { id: vendorId, unlist: true });
+    // Vendor đang chốt: ghi ngân sách trước, được rồi mới báo tài khoản (syncPress); báo sớm thì mất ghi chú khi phải hoàn lại.
+    if (!applyVendorOp(catId, cat, after, { id: vendorId, unlist: true })) syncOp({ op: 'remove', cat: catId, id: vendorId });
   };
 
   const confirmVendor = (catId, vendorId) => {
@@ -307,7 +349,11 @@ export function VendorProvider({ coupleId, savedGuests = null, onBudgetSync, chi
 
   const getSaved = (catId) => saved[catId] || { shortlisted: [], confirmed: null };
 
-  const updateVendorNote = (catId, vendorId, note) => {
+  const updateVendorNote = (catId, vendorId, raw) => {
+    const current = savedRef.current[catId]?.shortlisted.find((v) => v.id === vendorId);
+    if (!current || raw === (current.note || '')) return;
+    const note = raw.slice(0, Math.max(NOTE_MAX, (current.note || '').length));
+    syncOp({ op: 'note', cat: catId, id: vendorId, note });
     setSaved((prev) => {
       const cat = prev[catId] || { shortlisted: [], confirmed: null };
       return {

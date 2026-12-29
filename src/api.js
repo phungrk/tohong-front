@@ -255,6 +255,9 @@ export const api = {
   getVendorPhotos: (vendorId) =>
     req('GET', `/api/vendors/${encodeURIComponent(vendorId)}`),
 
+  // T-355: từng thay đổi của vendor đã lưu. Không tính vào "đang chờ ghi" (T-290): yêu cầu treo không được giữ Trang chủ.
+  saveVendorOps: (coupleId, ops) => reqRaw('POST', `/api/couples/${coupleId}/shortlist`, { ops }),
+
   addToShortlist: (coupleId, vendorId) =>
     req('POST', `/api/couples/${coupleId}/shortlist`, { vendorId }),
 

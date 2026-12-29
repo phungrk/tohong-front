@@ -12,6 +12,7 @@
     "test:auth-done": "node --test scripts/test-auth-done.mjs",
     "test:plan": "node --test scripts/test-plan-t320.mjs",
     "test:unanswered": "node --test scripts/test-unanswered.mjs",
+    "test:vendor-sync": "node --test scripts/test-vendor-sync.mjs",
     "test:journey": "node --test scripts/test-journey.mjs",
     "test:vendor-images": "node --test scripts/test-vendor-images.mjs",
     "test:admin-enrich": "node --test scripts/test-admin-enrich-capu.mjs scripts/test-admin-enrich-notes.mjs",

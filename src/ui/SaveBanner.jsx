@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { subscribeStorageBlocked, isStorageBlocked, probeStorage } from '../api.js';
+import { subscribeStorageBlocked, isStorageBlocked } from '../api.js';
 import { Icon } from './Icon.jsx';
 
 /**
@@ -50,15 +50,13 @@ export function SaveBanner({ onSignIn }) {
 }
 
 /**
- * Thông báo khi localStorage không dùng được (T-256): không ẩn được trong phiên.
- * Khi localStorage dùng được thì không hiện.
- * Đã đăng nhập (T-354): chỉ còn báo vendor đã lưu sẽ mất, không có nút.
+ * Thông báo cho khách khi localStorage không dùng được (T-256): không ẩn được trong phiên.
+ * Khi localStorage dùng được thì không hiện. Đã đăng nhập thì không còn dải này (T-355: vendor đã lưu nằm ở tài khoản).
  */
-const GUEST_NOTICE = 'Trình duyệt đang chặn lưu trữ nên dữ liệu sẽ mất khi tải lại trang. Đăng ký hoặc đăng nhập bằng email ngay tại đây để chuyển hồ sơ, ngân sách, khách mời vào tài khoản. Vendor đã lưu thì không giữ được qua lần tải lại.';
-const SIGNED_IN_NOTICE = 'Trình duyệt đang chặn lưu trữ nên danh sách vendor đã lưu sẽ mất khi tải lại hoặc đóng trang.';
+const GUEST_NOTICE = 'Trình duyệt đang chặn lưu trữ nên dữ liệu sẽ mất khi tải lại trang. Đăng ký hoặc đăng nhập bằng email ngay tại đây để chuyển hồ sơ, ngân sách, khách mời, vendor đã lưu vào tài khoản.';
 
-export function StorageBlockedNotice({ onSignIn, signedIn = false }) {
-  const blocked = useSyncExternalStore(subscribeStorageBlocked, signedIn ? probeStorage : isStorageBlocked, () => false);
+export function StorageBlockedNotice({ onSignIn }) {
+  const blocked = useSyncExternalStore(subscribeStorageBlocked, isStorageBlocked, () => false);
   if (!blocked) return null;
   return (
     <div
@@ -73,20 +71,18 @@ export function StorageBlockedNotice({ onSignIn, signedIn = false }) {
     >
       <Icon name="cloud-off" size={15} color="var(--son-500)" />
       <span style={{ flex: 1, fontFamily: 'var(--font-ui)', fontSize: 12.5, color: 'var(--ink-700)', lineHeight: 1.4 }}>
-        {signedIn ? SIGNED_IN_NOTICE : GUEST_NOTICE}
+        {GUEST_NOTICE}
       </span>
-      {!signedIn && (
-        <button
-          onClick={(e) => onSignIn?.('in', e.currentTarget)}
-          style={{
-            background: 'none', border: 'none', cursor: 'pointer', padding: 0, flexShrink: 0,
-            fontFamily: 'var(--font-ui)', fontSize: 12.5, fontWeight: 700,
-            color: 'var(--son-600)', textDecoration: 'underline', textUnderlineOffset: 2,
-          }}
-        >
-          Đăng nhập
-        </button>
-      )}
+      <button
+        onClick={(e) => onSignIn?.('in', e.currentTarget)}
+        style={{
+          background: 'none', border: 'none', cursor: 'pointer', padding: 0, flexShrink: 0,
+          fontFamily: 'var(--font-ui)', fontSize: 12.5, fontWeight: 700,
+          color: 'var(--son-600)', textDecoration: 'underline', textUnderlineOffset: 2,
+        }}
+      >
+        Đăng nhập
+      </button>
     </div>
   );
 }

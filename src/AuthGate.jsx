@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App.jsx';
 import { setTokenProvider, clearGuestToken, peekGuestToken, probeStorage, api } from './api.js';
 import { prepareSignOut, observeAuth, setNoticeFlag } from './signout.js';
+import { resume as resumeVendorSync } from './vendorSync.js';
 import { LogoutDialog, SignOutFailedNotice, GuestDropNotice } from './ui/LogoutDialog.jsx';
 import { canMakeUuid } from './uuid.js';
 import { identify } from './analytics.js';
@@ -214,6 +215,7 @@ function AuthedApp({ onShowSignIn }) {
       // Clerk lỗi: vẫn đăng nhập, token Clerk giữ nguyên (nhà cung cấp token chỉ đổi ở sự kiện đăng xuất); gỡ cờ để dòng báo
       // không hiện nhầm khi phiên hết hạn sau đó (cờ được ghi lại nếu bấm thử lại).
       setNoticeFlag(false);
+      resumeVendorSync();
       if (user) identify(user.id, { email: user.primaryEmailAddress?.emailAddress, name: user.fullName });
       busyRef.current = false;
       setSigningOut(false);

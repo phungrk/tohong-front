@@ -18,7 +18,7 @@ const INTRO = {
   in: ['Mừng bạn trở lại', 'Đăng nhập để tiếp tục kế hoạch cưới của hai bạn.'],
 };
 // T-354: trình duyệt chặn lưu trữ thì chỉ hứa phần giữ được.
-const INTRO_UP_BLOCKED = ['Tạo tài khoản của bạn', 'Đăng ký bằng email ngay tại đây để chuyển ngân sách và khách mời vào tài khoản. Vendor đã lưu không giữ được qua lần tải lại trang.'];
+const INTRO_UP_BLOCKED = ['Tạo tài khoản của bạn', 'Đăng ký bằng email ngay tại đây để chuyển ngân sách, khách mời và vendor đã lưu vào tài khoản.'];
 const SOCIAL_WARN = 'Dùng Google hoặc Facebook phải rời trang này nên dữ liệu bạn vừa nhập sẽ mất. Dùng email thì không phải rời trang.';
 
 const APPEARANCE = {
