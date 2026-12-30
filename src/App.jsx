@@ -22,6 +22,7 @@ import { ScreenBudget } from './screens/Budget.jsx';
 import { ScreenGuests } from './screens/Guests.jsx';
 import { Onboarding } from './screens/Onboarding.jsx';
 import { VendorProvider } from './screens/VendorCtx.jsx';
+import { VendorSyncNotice } from './ui/VendorSyncNotice.jsx';
 import { ConnectProvider } from './screens/ConnectCtx.jsx';
 import { SaveBanner, StorageBlockedNotice } from './ui/SaveBanner.jsx';
 import { InstallHint } from './ui/InstallHint.jsx';
@@ -464,12 +465,13 @@ export default function App({ isGuest = false, onShowSignIn, onLogout } = {}) {
   ];
 
   return (
-    <VendorProvider coupleId={coupleId} savedGuests={savedGuests} onBudgetSync={() => setRefreshKeys((prev) => ({ ...prev, budget: prev.budget + 1 }))}>
+    <VendorProvider isGuest={isGuest} coupleId={coupleId} savedGuests={savedGuests} onBudgetSync={() => setRefreshKeys((prev) => ({ ...prev, budget: prev.budget + 1 }))}>
     <div className="app-page">
       <div className="app-frame">
       <ConnectProvider coupleId={coupleId} role={role} isGuest={isGuest} onShowSignIn={onShowSignIn}>
         <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
-          <StorageBlockedNotice signedIn={!isGuest} onSignIn={onShowSignIn} />
+          {isGuest && <StorageBlockedNotice onSignIn={onShowSignIn} />}
+          {!isGuest && <VendorSyncNotice />}
           {isGuest && <SaveBanner onSignIn={onShowSignIn} />}
           {/* bốn màn cùng mount (giữ state); màn không xem ẩn bằng display nên không chiếm chiều cao cuộn, không nhận chạm/focus */}
           <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>

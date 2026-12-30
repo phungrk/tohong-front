@@ -114,19 +114,20 @@ function RemoveVendorConfirm({ name, onCancel, onConfirm }) {
   );
 }
 
+const NOTE_MAX = 2000; // H1: ô không cho gõ thêm quá số này; ghi chú đã dài hơn vẫn hiện đủ
+
 /* ── VendorDetailSheet ───────────────────────────────────────── */
 function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, onConfirm, onUnconfirm, onRemove, onNoteChange }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [note, setNote] = useState(vendor?.note || '');
+  // Chữ đang gõ (null = chưa gõ): ô luôn theo ghi chú đang lưu, kể cả khi bản của tài khoản về lúc tờ đang mở (T-355).
+  const [draft, setDraft] = useState(null);
   const startYRef = useRef(null);
   const { vendorInfoFor } = useConnect();
   const { guests, budgetReady } = useVendorCtx();
   // Ảnh theo pool hiện tại (tra theo id); không có ảnh dùng được thì nền sage/sand như trước. Dữ liệu đã lưu không bị sửa.
   const { bg: photoBg, state: photoState, credit: photoCredit } = useSavedVendorPhoto(vendor);
 
-  useEffect(() => {
-    if (vendor) setNote(vendor.note || '');
-  }, [vendor?.id]);
+  useEffect(() => { setDraft(null); }, [vendor?.id]);
 
   // vendor_viewed (source 'budget'): một lần mỗi lần sheet mở (open false → true).
   // Ngân sách hạng mục lấy từ catAllocated (một số, triệu); 0 = thiếu → price_band 'unknown'.
@@ -255,9 +256,10 @@ function VendorDetailSheet({ vendor, catId, catAllocated, spend, open, onClose, 
 
           {/* Note */}
           <textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            onBlur={() => onNoteChange(note)}
+            value={draft ?? vendor.note ?? ''}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => { if (draft !== null) onNoteChange(draft); setDraft(null); }}
+            maxLength={NOTE_MAX}
             placeholder="Thêm ghi chú…"
             rows={3}
             style={{

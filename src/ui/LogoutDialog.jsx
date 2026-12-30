@@ -1,10 +1,17 @@
 // Hộp xác nhận đăng xuất (T-287 Q2) + dòng báo lỗi/dòng báo dữ liệu dùng thử đã bị xoá.
 import { useEffect, useState } from 'react';
+import { unsentAnything, flush } from '../vendorSync.js';
 import { NOTICE_KEY, NOTICE_MS } from '../signout.js';
 
 const FRAME = { left: 'var(--ov-l, 0px)', right: 'var(--ov-l, 0px)' };
 
 export function LogoutDialog({ busy, onConfirm, onCancel }) {
+  // T-355 (H6): còn thay đổi vendor chưa lên thì nói ngay; thử gửi trong lúc hộp mở, gửi hết thì dòng này mất.
+  const [waiting, setWaiting] = useState(unsentAnything);
+  useEffect(() => {
+    if (!unsentAnything()) return;
+    flush().then(() => setWaiting(unsentAnything()));
+  }, []);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !busy) onCancel(); };
     window.addEventListener('keydown', onKey);
@@ -24,7 +31,8 @@ export function LogoutDialog({ busy, onConfirm, onCancel }) {
         style={{ width: '100%', maxWidth: 340, background: 'var(--card)', borderRadius: 'var(--r-lg, 16px)', padding: 20, boxShadow: 'var(--shadow-lg)' }}>
         <h2 id="logout-title" style={{ margin: '0 0 8px', fontSize: 18 }}>Đăng xuất khỏi Tơ Hồng?</h2>
         <p id="logout-desc" style={{ margin: '0 0 16px', fontSize: 14, lineHeight: 1.5, color: 'var(--ink-600)' }}>
-          Danh sách nhà cung cấp đã lưu trên máy này sẽ bị xoá. Dữ liệu kế hoạch cưới của anh chị vẫn còn trong tài khoản, đăng nhập lại là thấy.
+          Danh sách nhà cung cấp đã lưu trên máy này sẽ bị xoá. Danh sách trong tài khoản và kế hoạch cưới vẫn còn, đăng nhập lại là thấy.
+          {waiting && <span style={{ display: 'block', marginTop: 8, color: 'var(--ink-900)', fontWeight: 600 }}>Còn thay đổi vendor chưa đưa lên tài khoản. Đăng xuất bây giờ sẽ mất thay đổi đó.</span>}
         </p>
         <div style={{ display: 'flex', gap: 10 }}>
           <button type="button" disabled={busy} onClick={onCancel}
