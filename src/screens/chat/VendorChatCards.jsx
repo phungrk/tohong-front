@@ -90,7 +90,7 @@ function SaveFlash({ visible, name }) {
   return (
     <div style={{ position: 'fixed', bottom: 90, left: '50%', transform: 'translateX(-50%)',
       zIndex: 9999, pointerEvents: 'none', boxSizing: 'border-box', width: 'max-content',
-      maxWidth: 'calc(min(100vw, var(--app-max)) - 32px)', whiteSpace: 'nowrap', // luôn 1 dòng trong khung app
+      maxWidth: 'calc(min(100%, var(--app-max)) - 32px)', whiteSpace: 'nowrap', // 100% không tính thanh cuộn, khớp khung app
       background: 'var(--sage-500)', color: '#fff', borderRadius: 'var(--r-pill)',
       padding: '9px 18px', display: 'flex', alignItems: 'center', gap: 8,
       fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600,
