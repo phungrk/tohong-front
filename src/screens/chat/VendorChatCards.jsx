@@ -89,13 +89,19 @@ function SaveFlash({ visible, name }) {
   if (!visible) return null;
   return (
     <div style={{ position: 'fixed', bottom: 90, left: '50%', transform: 'translateX(-50%)',
-      zIndex: 9999, pointerEvents: 'none',
+      zIndex: 9999, pointerEvents: 'none', boxSizing: 'border-box', width: 'max-content',
+      maxWidth: 'calc(min(100%, var(--app-max)) - 32px)', whiteSpace: 'nowrap', // 100% không tính thanh cuộn, khớp khung app
       background: 'var(--sage-500)', color: '#fff', borderRadius: 'var(--r-pill)',
       padding: '9px 18px', display: 'flex', alignItems: 'center', gap: 8,
       fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 600,
       boxShadow: '0 4px 20px rgba(0,0,0,0.25)' }}>
-      <Icon name="heart" size={15} color="#fff" sw={2.5} />
-      Đã lưu {name} vào Vendors
+      <Icon name="heart" size={15} color="#fff" sw={2.5} style={{ flexShrink: 0 }} />
+      {/* chỉ phần tên bị cắt "…"; hai đầu câu giữ nguyên */}
+      <span style={{ display: 'flex', minWidth: 0 }}>
+        <span style={{ flexShrink: 0, whiteSpace: 'pre' }}>Đã lưu </span>
+        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</span>
+        <span style={{ flexShrink: 0, whiteSpace: 'pre' }}> vào Vendors</span>
+      </span>
     </div>
   );
 }
@@ -440,12 +446,11 @@ export function VMatchChatCard({ catId, sig }) {
                         </span>
                       )}
                     </div>
-                    <PhotoCredit credit={creditOf(v)} />
                     </div>
                     {/* info — thứ tự listing */}
                     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
                       <div style={{ fontFamily: 'var(--font-ui)', fontSize: 13.5, fontWeight: 600, color: 'var(--ink-900)',
-                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</div>
+                        overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere' }}>{v.name}</div>
                       {/* match pill + nhãn định tính */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
                         {v.over ? <OverBudgetBadge /> : (<>
@@ -476,6 +481,8 @@ export function VMatchChatCard({ catId, sig }) {
                       </div>
                     </div>
                   </div>
+                  {/* ghi công ảnh (T-156): dưới cả hàng, hết bề ngang, để không bóp ô ảnh */}
+                  <PhotoCredit credit={creditOf(v)} style={{ marginTop: 4 }} />
                   {/* dải "Tơ Hồng gợi ý" — full-width, AI-first */}
                   {v.reasons.length > 0 && (
                     <div style={{ marginTop: 9, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
@@ -1049,11 +1056,12 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
   };
 
   const scoreOf = (v) => v.match;
+  const ratingOf = (v) => (v.rating > 0 ? v.rating : -1); // -1 = chưa có đánh giá
   const bestMask = (fn, dir = 'max') => {
     // T-312: ô điểm của vendor vượt dự toán (hay không có điểm) không bao giờ mang dấu cao nhất.
     const vals = vendors.map((v) => (fn === scoreOf && (v.noScore || v.over) ? -1 : fn(v)));
     const target = dir === 'min' ? Math.min(...vals) : Math.max(...vals);
-    return vendors.map((_, i) => vals[i] === target && !(fn === scoreOf && vals[i] === -1));
+    return vendors.map((_, i) => vals[i] === target && !((fn === scoreOf || fn === ratingOf) && vals[i] === -1));
   };
   const allOver = !stale && vendors.every((v) => v.over);
   const noWin = vendors.map(() => false);
@@ -1064,7 +1072,7 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
         </span>
       ), win: bestMask((v) => v.priceTotal, 'min') },
     ...(stale || allOver ? [] : [{ label: 'Phù hợp', val: (v) => (v.noScore ? '—' : v.over ? 'Vượt dự toán' : `${v.match}%`), win: bestMask(scoreOf, 'max') }]),
-    { label: 'Đánh giá', val: (v) => (v.rating > 0 ? `★${v.rating}` : '—'), win: bestMask((v) => v.rating || 0, 'max') },
+    { label: 'Đánh giá', val: (v) => (v.rating > 0 ? `★${v.rating}` : 'Chưa có'), win: bestMask(ratingOf, 'max') },
     ...(vendors.every((v) => v.capacity) ? [{ label: 'Sức chứa', val: (v) => `${v.capacity} khách`, win: bestMask((v) => v.capacity, 'max') }] : []),
     { label: 'Đặc trưng', val: (v) => v.spec || '—', win: noWin, wrap: true },
   ];
@@ -1098,7 +1106,7 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
                   </div>
                   <PhotoCredit credit={creditOf(v)} style={{ marginBottom: 4 }} />
                   <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: 'var(--ink-900)', lineHeight: 1.2,
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name.split(' ')[0]}</div>
+                    overflowWrap: 'anywhere' }}>{v.name}</div>
                   {!stale && !v.noScore && <span style={{ display: 'inline-block', marginTop: 3 }}>{v.over ? <OverBudgetBadge /> : <MatchBadge pct={v.match} />}</span>}
                 </div>
               ))}
@@ -1163,12 +1171,12 @@ export function VCompareTableChatCard({ catId, vendors: vendors0 = [] }) {
         {/* AI tư vấn — xếp hạng theo % phù hợp, suy ra trực tiếp từ dữ liệu match, không gọi thêm LLM */}
         {!stale && ranked.length > 0 && <div style={{ padding: '11px 13px', background: 'var(--kim-50)', borderTop: '1px solid var(--kim-100)', display: 'flex', gap: 8 }}>
           <Avatar size={24} />
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
             <div style={{ fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700, color: 'var(--kim-700)',
               letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 3 }}>Tơ Hồng tư vấn</div>
             <div style={{ fontFamily: 'var(--font-body)', fontSize: 14, color: 'var(--ink-900)', lineHeight: 1.5 }}>
               Xếp theo độ phù hợp: {ranked.map((v, i) => (
-                <span key={v.id}>{i > 0 && ' › '}<b>{v.name.split(' ')[0]} {v.match}%</b></span>
+                <span key={v.id}>{i > 0 && ' › '}<b>{v.name} {v.match}%</b></span>
               ))}.{' '}
               <b>{ranked[0].name}</b> dẫn đầu — {(ranked[0].reasons?.[0] || ranked[0].why || 'điểm phù hợp cao nhất').toLowerCase()}.
               {cheapest.id !== ranked[0].id && <> Nếu ưu tiên tiết kiệm, <b>{cheapest.name}</b> ({vendorPriceText(cheapest)}) đáng cân nhắc nhất.</>}
